@@ -98,6 +98,42 @@ body {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
 }
 
+@media (max-width: 639px) {
+  .header-meta {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .header-scene-pill {
+    gap: 0.5rem !important;
+    padding-left: 0.75rem !important;
+    padding-right: 0.75rem !important;
+  }
+
+  .header-count {
+    font-size: 0.625rem !important;
+  }
+}
+
+@media (max-width: 360px) {
+  .header-count,
+  .header-add,
+  .header-reset {
+    display: none !important;
+  }
+
+  .header-menu-add {
+    display: flex !important;
+  }
+}
+
+@media (min-width: 361px) {
+  .header-menu-add {
+    display: none !important;
+  }
+}
+
 .safe-top {
   padding-top: max(18px, env(safe-area-inset-top, 0px));
 }
@@ -142,6 +178,28 @@ body {
 
 .psv-hotspot-scene {
   border-color: rgba(255, 255, 255, 0.14);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.scene-card {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #1e1e22;
+  color: #8e8e93;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.scene-card-active {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: #222226;
+  color: #f4f4f5;
 }
 
 /* Hide default PSV navbar so our custom mobile overlay owns the bottom HUD */

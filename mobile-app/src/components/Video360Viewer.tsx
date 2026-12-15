@@ -318,7 +318,7 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
 
       {/* Selected Info Hotspot Bottom Card */}
       {selectedInfo && (
-        <div className="pointer-events-auto fixed inset-x-0 bottom-52 z-30 safe-x">
+        <div className="pointer-events-auto fixed inset-x-0 z-30 safe-x" style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 13rem)' }}>
           <div className="glass-surface mx-auto flex max-w-md items-start gap-3 rounded-2xl p-3.5 shadow-2xl">
             <Info className="mt-0.5 h-5 w-5 shrink-0 text-zinc-300" />
             <div className="min-w-0 flex-1">
@@ -340,44 +340,10 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
         </div>
       )}
 
-      {/* Compact Bottom Overlay: Play/Pause + Scrubber + Horizontal Swipeable Scene Selector */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 safe-x safe-bottom">
-        <div className="mx-auto flex max-w-md flex-col gap-2 pr-[76px]">
-          {/* Play / Scrubber / Gyro Row */}
-          <div className="glass-surface pointer-events-auto flex items-center gap-2.5 rounded-2xl px-3 py-2">
-            <button
-              type="button"
-              onClick={handleTogglePlay}
-              aria-label={playing ? 'Pause 360 video' : 'Play 360 video'}
-              title={playing ? 'Pause 360 video' : 'Play 360 video'}
-              className="app-primary glass-control flex h-9 w-9 shrink-0 items-center justify-center rounded-xl active:scale-95"
-            >
-              {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            </button>
-
-            <input
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.05}
-              value={Math.min(currentTime, duration || 1)}
-              onChange={(e) => {
-                const t = Number(e.target.value);
-                setCurrentTime(t);
-                videoPluginRef.current?.setTime(t);
-                syncMarkerVisibility(t);
-              }}
-              aria-label="360 video scrubber"
-              className="walkthrough-range flex-1"
-            />
-
-            <span className="tabular-nums shrink-0 font-mono text-[10px] text-slate-100">
-              {currentTime.toFixed(1)}s / {duration.toFixed(1)}s
-            </span>
-          </div>
-
-          {/* Horizontal Swipeable Scene Selector */}
-          <div className="pointer-events-auto flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {/* Scene strip above the aligned transport and mode-switcher row */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 safe-x">
+        <div className="pointer-events-auto mx-auto flex max-w-lg flex-col gap-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="no-scrollbar flex gap-2.5 overflow-x-auto">
             {scenes.map((scene) => {
               const selected = scene.id === activeScene.id;
               return (
@@ -391,23 +357,51 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
                     }
                   }}
                   title={`Open ${scene.title}`}
-                  className={`glass-control flex shrink-0 items-center gap-2 rounded-2xl px-3 py-2 text-left active:scale-95 ${
-                    selected
-                      ? 'glass-primary text-white'
-                      : 'text-slate-200'
-                  }`}
+                  className={`scene-card flex shrink-0 items-center gap-2 rounded-xl px-3 py-2.5 text-left ${selected ? 'scene-card-active' : ''}`}
                 >
                   <Navigation
                     className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: scene.accentColor }}
+                    style={{ color: selected ? '#F4F4F5' : '#8E8E93' }}
                   />
                   <div>
                     <div className="text-[11px] font-bold leading-tight">{scene.title}</div>
-                    <div className="text-[9px] text-slate-400">{scene.hotspots.length} hotspots</div>
+                    <div className="text-[9px] text-[#8E8E93]">{scene.hotspots.length} hotspots</div>
                   </div>
                 </button>
               );
             })}
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div aria-hidden="true" className="h-12 w-12 shrink-0" />
+            <div className="glass-surface flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full px-2.5">
+              <button
+                type="button"
+                onClick={handleTogglePlay}
+                aria-label={playing ? 'Pause 360 video' : 'Play 360 video'}
+                title={playing ? 'Pause 360 video' : 'Play 360 video'}
+                className="glass-control flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#F4F4F5]"
+              >
+                {playing ? <Pause className="h-4 w-4" strokeWidth={1.5} /> : <Play className="h-4 w-4" strokeWidth={1.5} />}
+              </button>
+              <span className="tabular-nums w-7 shrink-0 text-[9px] font-mono text-[#8E8E93]">{currentTime.toFixed(1)}s</span>
+              <input
+                type="range"
+                min={0}
+                max={duration || 1}
+                step={0.05}
+                value={Math.min(currentTime, duration || 1)}
+                onChange={(event) => {
+                  const time = Number(event.target.value);
+                  setCurrentTime(time);
+                  videoPluginRef.current?.setTime(time);
+                  syncMarkerVisibility(time);
+                }}
+                aria-label="360 video scrubber"
+                className="walkthrough-range h-4 min-w-0 flex-1"
+              />
+              <span className="tabular-nums w-7 shrink-0 text-right text-[9px] font-mono text-[#8E8E93]">{duration.toFixed(1)}s</span>
+            </div>
           </div>
         </div>
       </div>

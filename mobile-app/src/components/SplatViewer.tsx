@@ -6,7 +6,6 @@ import * as THREE from 'three';
 import {
   Check,
   Box,
-  CheckCircle2,
   Compass,
   Copy,
   Cpu,
@@ -14,9 +13,9 @@ import {
   FileCode2,
   Gamepad2,
   Loader2,
-  MapPin,
   Plus,
   RotateCcw,
+  Settings,
   X,
 } from 'lucide-react';
 import type { ReconstructionJob, SplatSceneItem } from '../types/walkthrough';
@@ -117,6 +116,7 @@ export const SplatViewer: React.FC<SplatViewerProps> = ({
   const [desktopStickVisible, setDesktopStickVisible] = useState<boolean>(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('eye');
   const [sceneInspectorOpen, setSceneInspectorOpen] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const activeScene = localAsset?.scene ?? scene;
 
   useEffect(() => {
@@ -527,166 +527,117 @@ try{const viewer=new GaussianSplats3D.Viewer({rootElement:document.querySelector
         aria-label="3D Gaussian Splatting Viewport"
       />
 
-      {/* Top Safe-Area HUD */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 safe-top safe-x">
-        <div className="flex items-start justify-between gap-2 pt-2">
+      {/* Single-tier scene, camera, and utility navigation */}
+      <div
+        className="pointer-events-none absolute inset-x-4 z-40"
+        style={{ top: 'max(16px, env(safe-area-inset-top, 0px))' }}
+      >
+        <div className="relative flex h-11 items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setSceneInspectorOpen(true)}
             title="Open scene inspector and sample gallery"
             aria-label="Open scene inspector and sample gallery"
-            className="glass-surface pointer-events-auto flex max-w-[40%] min-w-0 items-start gap-2 rounded-2xl px-2.5 py-2 text-left transition hover:bg-[#18181b]"
+            className="header-scene-pill glass-surface pointer-events-auto flex h-11 min-w-fit max-w-[280px] items-center gap-3 rounded-full px-3 text-left shadow-md"
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#18181b] text-zinc-200">
-              <Box className="h-4 w-4" strokeWidth={1.75} />
+            <Box className="h-4 w-4 shrink-0 text-zinc-100" strokeWidth={1.5} />
+            <span className="flex min-w-0 flex-col justify-center gap-0.5">
+              <span className="header-meta text-[10px] font-medium uppercase leading-none tracking-wider text-zinc-400">WALKTHROUGH STUDIO</span>
+              <span className="flex items-baseline gap-1 whitespace-nowrap">
+                <span className="text-sm font-semibold text-zinc-100">{activeScene.title.replace(/\s*\(Demo 3DGS\)$/, '')}</span>
+                <span className="header-count tabular-nums text-xs text-zinc-400">· {isLoaded ? `${(splatCount / 1000).toFixed(1)}k splats` : `${loadProgress}%`}</span>
+              </span>
             </span>
-            <div className="min-w-0">
-              <h1 className="truncate text-xs font-bold text-white">Walkthrough Studio</h1>
-              <p className="truncate text-[10px] font-medium text-zinc-200">{activeScene.title}</p>
-              <p className="tabular-nums mt-0.5 truncate text-[10px] text-zinc-400">
-                {isLoaded
-                  ? `${(splatCount / 1000).toFixed(1)}k splats · ${lowBudgetMode ? 'Eco' : 'High'}`
-                  : `Loading 3DGS (${loadProgress}%)`}
-              </p>
-              {activeScene.gps && (
-                <p className="mt-0.5 flex items-center gap-1 text-[10px] text-emerald-300">
-                  <MapPin className="h-2.5 w-2.5" strokeWidth={1.75} />
-                  {activeScene.gps.lat}, {activeScene.gps.lng}
-                </p>
-              )}
-            </div>
           </button>
 
-          <div className="glass-surface pointer-events-auto flex items-center gap-1 rounded-xl p-1">
+          <div className="pointer-events-auto absolute left-1/2 top-0 hidden h-11 -translate-x-1/2 items-center gap-1 rounded-full border border-white/[0.08] bg-[#141416]/85 p-1 lg:flex">
+            {CAMERA_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleCameraPreset(preset)}
+                aria-pressed={cameraPreset === preset.id}
+                title={`Camera: ${preset.label}`}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium transition-all duration-150 ${cameraPreset === preset.id ? 'bg-[#27272A] text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="pointer-events-auto relative ml-auto flex h-11 items-center gap-1 rounded-full border border-white/[0.08] bg-[#141416]/85 p-1">
             <button
               type="button"
-              onClick={() => onOpenCaptureForSplat()}
+              onClick={onOpenCaptureForSplat}
               aria-label="Add scene"
               title="Add Scene"
-              className="glass-control flex h-9 w-auto items-center justify-center gap-1 rounded-lg px-2.5 text-slate-100"
+              className="header-add flex h-9 items-center justify-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1E1E22] px-2.5 text-xs font-medium text-zinc-100 transition hover:bg-[#27272A]"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="sm:hidden">Add</span>
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
               <span className="hidden sm:inline">Add Scene</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                setExportMessage(null);
-                setExportOpen(true);
-              }}
+              onClick={() => { setExportMessage(null); setExportOpen(true); }}
               aria-label="Download or export scene"
-              title="Download / Export"
-              className="export-primary glass-control flex h-9 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold active:scale-95"
+              title="Export scene"
+              className="flex h-9 items-center justify-center gap-1 rounded-full px-2.5 text-xs font-medium text-zinc-100 transition hover:bg-[#27272A]"
             >
-              <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <Download className="h-4 w-4" strokeWidth={1.5} />
               <span className="hidden sm:inline">Export</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                void triggerHaptic('light');
-                setLowBudgetMode((v) => !v);
-              }}
-              title="Toggle mobile splat budget & DPR cap"
-              aria-label={lowBudgetMode ? 'Switch to high detail quality' : 'Switch to mobile eco quality'}
-              className={`glass-control flex h-9 items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold active:scale-95 ${
-                lowBudgetMode
-                  ? 'glass-primary text-zinc-100'
-                  : 'text-slate-200'
-              }`}
+              onClick={() => setSettingsOpen((open) => !open)}
+              aria-label="Open viewer settings"
+              aria-expanded={settingsOpen}
+              title="Viewer settings"
+              className="glass-control flex h-9 w-9 items-center justify-center rounded-full text-zinc-300"
             >
-              <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {lowBudgetMode ? 'Eco' : 'High'}
+              <Settings className="h-4 w-4" strokeWidth={1.5} />
             </button>
-
-            {!isTouchDevice && (
-              <button
-                type="button"
-                onClick={() => setDesktopStickVisible((visible) => !visible)}
-                aria-label={desktopStickVisible ? 'Hide movement controls' : 'Show movement controls'}
-                aria-pressed={desktopStickVisible}
-                title={desktopStickVisible ? 'Hide movement controls' : 'Show movement controls'}
-                className={`glass-control hidden h-9 w-9 items-center justify-center rounded-lg sm:flex ${desktopStickVisible ? 'glass-primary text-zinc-100' : 'text-zinc-400'}`}
-              >
-                <Gamepad2 className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void handleToggleGyro()}
-              aria-label="Toggle gyroscope"
-              title="Gyroscope"
-              className={`glass-control flex h-9 w-9 items-center justify-center rounded-xl active:scale-95 ${
-                gyroEnabled
-                  ? 'glass-primary text-zinc-100'
-                  : 'text-slate-300'
-              }`}
-            >
-              <Compass className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-
             <button
               type="button"
               onClick={handleResetView}
               aria-label="Reset camera view"
               title="Reset camera view"
-              className="glass-control flex h-9 items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold text-slate-200 active:scale-95"
+              className="header-reset glass-control hidden h-9 w-9 items-center justify-center rounded-full text-zinc-300 sm:flex"
             >
-              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span className="hidden sm:inline">Reset</span>
+              <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
             </button>
+
+            {settingsOpen && (
+              <div className="absolute right-0 top-full z-50 mt-2 w-52 rounded-xl border border-white/[0.08] bg-[#141416] p-2 shadow-[0_6px_16px_rgba(0,0,0,0.5)]">
+                <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-zinc-500">Quality</p>
+                <button type="button" onClick={() => setLowBudgetMode((mode) => !mode)} className="glass-control flex w-full items-center justify-between rounded-lg px-2 py-2 text-xs text-zinc-100">
+                  <span className="flex items-center gap-2"><Cpu className="h-4 w-4" strokeWidth={1.5} />{lowBudgetMode ? 'Eco' : 'High'}</span>
+                  <span className="text-zinc-500">Switch</span>
+                </button>
+                <p className="px-2 pb-1 pt-3 text-[10px] font-medium uppercase tracking-wide text-zinc-500">Camera View</p>
+                {CAMERA_PRESETS.map((preset) => (
+                  <button key={preset.id} type="button" onClick={() => handleCameraPreset(preset)} className={`w-full rounded-lg px-2 py-2 text-left text-xs ${cameraPreset === preset.id ? 'bg-[#27272A] text-zinc-100' : 'text-zinc-400 hover:bg-[#1E1E22]'}`}>{preset.label}</button>
+                ))}
+                <button type="button" onClick={() => { setDesktopStickVisible((visible) => !visible); setSettingsOpen(false); }} aria-pressed={desktopStickVisible} className="glass-control mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs text-zinc-300"><Gamepad2 className="h-4 w-4" strokeWidth={1.5} />{desktopStickVisible ? 'Hide movement controls' : 'Show movement controls'}</button>
+                <button type="button" onClick={() => { void handleToggleGyro(); setSettingsOpen(false); }} className="glass-control mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs text-zinc-300"><Compass className="h-4 w-4" strokeWidth={1.5} />{gyroEnabled ? 'Disable gyroscope' : 'Enable gyroscope'}</button>
+                <button type="button" onClick={() => { handleResetView(); setSettingsOpen(false); }} className="glass-control mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs text-zinc-300"><RotateCcw className="h-4 w-4" strokeWidth={1.5} />Reset camera</button>
+                <button type="button" onClick={() => { setSettingsOpen(false); onOpenCaptureForSplat(); }} className="header-menu-add glass-control mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs text-zinc-300"><Plus className="h-4 w-4" strokeWidth={1.5} />Add Scene</button>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* FastAPI Video -> 3D Reconstruction Job Progress Banner */}
         {activeJob && (
-          <div className="glass-surface pointer-events-auto mt-2.5 rounded-2xl p-3">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-white">
-                {activeJob.status !== 'completed' && activeJob.status !== 'failed' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-300" strokeWidth={1.5} />
-                ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-zinc-200" strokeWidth={1.5} />
-                )}
-                <span className="capitalize">
-                  {activeJob.backend} • {activeJob.status.replace('_', ' ')}
-                </span>
-              </div>
-              <span className="tabular-nums rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300">
-                {isSimulatedJob ? 'Local Sim' : 'FastAPI'} • {activeJob.progress}%
-              </span>
+          <div className="glass-surface pointer-events-auto mt-2 rounded-xl p-3">
+            <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
+              <span className="capitalize">{activeJob.backend} · {isSimulatedJob ? 'Local' : 'Server'} · {activeJob.status.replace('_', ' ')}</span>
+              <span className="tabular-nums text-zinc-400">{activeJob.progress}%</span>
             </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-              <div
-                className="h-full rounded-full bg-zinc-300 transition-all duration-300"
-                style={{ width: `${activeJob.progress}%` }}
-              />
+            <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#2A2A2F]">
+              <div className="h-full bg-zinc-300 transition-all" style={{ width: `${activeJob.progress}%` }} />
             </div>
-            <p className="mt-1.5 text-[11px] text-slate-300">{activeJob.message}</p>
+            <p className="mt-1 text-[11px] text-zinc-400">{activeJob.message}</p>
           </div>
         )}
-      </div>
-
-      <div
-        className="pointer-events-none fixed inset-x-0 z-20 safe-x"
-        style={{ top: 'calc(env(safe-area-inset-top, 0px) + 108px)' }}
-      >
-        <div className="pointer-events-auto flex gap-1.5">
-          {CAMERA_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => handleCameraPreset(preset)}
-              aria-pressed={cameraPreset === preset.id}
-              title={`Camera: ${preset.label}`}
-              className={`glass-control rounded-full px-3 py-1.5 text-[10px] font-medium ${cameraPreset === preset.id ? 'glass-primary text-zinc-100' : 'text-zinc-400'}`}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
       </div>
 
       {/* Loading / Error State */}
