@@ -1,0 +1,125 @@
+[
+  {
+    "id": "lobby-360",
+    "title": "Main Lobby",
+    "subtitle": "360° Dual-Lens • Floor 1",
+    "videoUrl": "/demo/360/lobby_360.mp4",
+    "duration": 8,
+    "accentColor": "#38bdf8",
+    "gps": { "lat": 37.77495, "lng": -122.41941 },
+    "hotspots": [
+      {
+        "id": "hs-lobby-concierge",
+        "type": "info",
+        "label": "Smart Reception Desk",
+        "description": "Self-check-in kiosk and spatial anchor beacon calibrated at N 0°.",
+        "yaw": "0deg",
+        "pitch": "4deg",
+        "startTime": 0,
+        "endTime": 8
+      },
+      {
+        "id": "hs-lobby-to-courtyard",
+        "type": "scene",
+        "label": "Enter Atrium Garden",
+        "targetSceneId": "courtyard-360",
+        "yaw": "88deg",
+        "pitch": "-4deg",
+        "startTime": 0,
+        "endTime": 8
+      },
+      {
+        "id": "hs-lobby-sculpture",
+        "type": "info",
+        "label": "Kinetic Light Canopy",
+        "description": "Timestamped architectural highlight visible from 2.0s to 7.5s.",
+        "yaw": "-95deg",
+        "pitch": "16deg",
+        "startTime": 2.0,
+        "endTime": 7.5
+      }
+    ]
+  },
+  {
+    "id": "courtyard-360",
+    "title": "Atrium Garden",
+    "subtitle": "360° Dual-Lens • Plaza",
+    "videoUrl": "/demo/360/courtyard_360.mp4",
+    "duration": 8,
+    "accentColor": "#34d399",
+    "gps": { "lat": 37.77508, "lng": -122.41936 },
+    "hotspots": [
+      {
+        "id": "hs-courtyard-to-skydeck",
+        "type": "scene",
+        "label": "Ascend to Skydeck",
+        "targetSceneId": "skydeck-360",
+        "yaw": "42deg",
+        "pitch": "10deg",
+        "startTime": 0,
+        "endTime": 8
+      },
+      {
+        "id": "hs-courtyard-to-lobby",
+        "type": "scene",
+        "label": "Back to Main Lobby",
+        "targetSceneId": "lobby-360",
+        "yaw": "180deg",
+        "pitch": "-6deg",
+        "startTime": 0,
+        "endTime": 8
+      },
+      {
+        "id": "hs-courtyard-biophilic",
+        "type": "info",
+        "label": "Living Moss Wall",
+        "description": "Vertical hydroponic wall monitored by environmental IoT sensors.",
+        "yaw": "-55deg",
+        "pitch": "5deg",
+        "startTime": 1.0,
+        "endTime": 7.0
+      }
+    ]
+  },
+  {
+    "id": "skydeck-360",
+    "title": "Skydeck Overlook",
+    "subtitle": "360° Dual-Lens • Roof",
+    "videoUrl": "/demo/360/skydeck_360.mp4",
+    "duration": 8,
+    "accentColor": "#f472b6",
+    "gps": { "lat": 37.77516, "lng": -122.41928 },
+    "hotspots": [
+      {
+        "id": "hs-skydeck-panorama",
+        "type": "info",
+        "label": "City Horizon Overlook",
+        "description": "360° stitched dual-fisheye capture at 5.7K equirectangular projection.",
+        "yaw": "15deg",
+        "pitch": "2deg",
+        "startTime": 0,
+        "endTime": 8
+      },
+      {
+        "id": "hs-skydeck-to-courtyard",
+        "type": "scene",
+        "label": "Return to Atrium Garden",
+        "targetSceneId": "courtyard-360",
+        "yaw": "-135deg",
+        "pitch": "-8deg",
+        "startTime": 0,
+        "endTime": 8
+      },
+      {
+        "id": "hs-skydeck-solar",
+        "type": "info",
+        "label": "Solar Pergola Array",
+        "description": "Bifacial glass canopy generating 38% of building daytime load.",
+        "yaw": "120deg",
+        "pitch": "20deg",
+        "startTime": 2.5,
+        "endTime": 8.0
+      }
+    ]
+  }
+]

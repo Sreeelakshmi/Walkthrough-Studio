@@ -1,0 +1,176 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@photo-sphere-viewer/core/index.css";
+@import "@photo-sphere-viewer/markers-plugin/index.css";
+@import "@photo-sphere-viewer/video-plugin/index.css";
+
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: #09090b;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+body {
+  font-family: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0;
+}
+
+.lucide {
+  stroke-width: 1.5;
+  filter: none;
+}
+
+.glass-surface,
+.glass-control {
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background-color: #141416;
+  background-image: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+}
+
+.glass-control {
+  cursor: pointer;
+  background-color: #1e1e22;
+  transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+
+.glass-control:hover {
+  background-color: #2a2a2f;
+}
+
+.glass-control:active {
+  background-color: #2a2a2f;
+  transform: scale(0.96);
+}
+
+.glass-primary {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  background-color: #2a2a2f !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3) !important;
+}
+
+.glass-primary:hover {
+  background-color: #34343a !important;
+}
+
+.app-primary {
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  background-color: #1e1e22 !important;
+  color: #f4f4f5 !important;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5) !important;
+}
+
+.app-primary:hover {
+  background-color: #2a2a2f !important;
+}
+
+.export-primary {
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  background-color: #1e1e22 !important;
+  color: #f4f4f5 !important;
+}
+
+.export-primary:hover {
+  background-color: #2a2a2f !important;
+}
+
+.nav-dock {
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: #141416;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+}
+
+.safe-top {
+  padding-top: max(18px, env(safe-area-inset-top, 0px));
+}
+
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+
+.safe-x {
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Custom Photo Sphere Viewer mobile hotspot styling */
+.psv-hotspot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f8fafc;
+  background: #141416;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.psv-hotspot-type {
+  color: #a1a1aa;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.psv-hotspot-scene {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Hide default PSV navbar so our custom mobile overlay owns the bottom HUD */
+.psv-navbar {
+  display: none !important;
+}
+
+/* Range input styling for mobile scrubber */
+input[type="range"].walkthrough-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].walkthrough-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: #2a2a2f;
+}
+
+input[type="range"].walkthrough-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #e4e4e7;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+}

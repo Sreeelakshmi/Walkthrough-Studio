@@ -1,0 +1,211 @@
+{
+  "title": "Innovation Hub Campus Walk",
+  "floorplanSize": { "width": 220, "height": 180 },
+  "initialNodeId": "entrance",
+  "nodes": {
+    "entrance": {
+      "id": "entrance",
+      "title": "Entrance Corridor",
+      "subtitle": "Ground Floor • Cam 01",
+      "videoUrl": "/demo/branching/entrance_corridor.mp4",
+      "duration": 8,
+      "svgPath": [
+        { "x": 110, "y": 162 },
+        { "x": 110, "y": 128 },
+        { "x": 110, "y": 95 }
+      ],
+      "gpsTrack": [
+        { "lat": 37.77490, "lng": -122.41940, "t": 0 },
+        { "lat": 37.77496, "lng": -122.41940, "t": 4 },
+        { "lat": 37.77502, "lng": -122.41940, "t": 8 }
+      ],
+      "intersections": [
+        {
+          "id": "int-entrance-mid",
+          "timestamp": 3.2,
+          "windowSeconds": 2.4,
+          "title": "Corridor Junction",
+          "options": [
+            {
+              "id": "opt-studio",
+              "label": "Turn Left: Design Studio",
+              "direction": "left",
+              "targetNodeId": "studio",
+              "startAtSeconds": 0
+            },
+            {
+              "id": "opt-courtyard",
+              "label": "Straight: Atrium Courtyard",
+              "direction": "straight",
+              "targetNodeId": "courtyard",
+              "startAtSeconds": 0
+            }
+          ]
+        },
+        {
+          "id": "int-entrance-end",
+          "timestamp": 6.6,
+          "windowSeconds": 2.0,
+          "title": "Stairwell Access",
+          "options": [
+            {
+              "id": "opt-rooftop",
+              "label": "Turn Right: Rooftop Terrace",
+              "direction": "right",
+              "targetNodeId": "rooftop",
+              "startAtSeconds": 0
+            },
+            {
+              "id": "opt-courtyard-2",
+              "label": "Straight: Atrium Courtyard",
+              "direction": "straight",
+              "targetNodeId": "courtyard",
+              "startAtSeconds": 0
+            }
+          ]
+        }
+      ]
+    },
+    "studio": {
+      "id": "studio",
+      "title": "Design Studio",
+      "subtitle": "West Wing • Cam 02",
+      "videoUrl": "/demo/branching/design_studio.mp4",
+      "duration": 6,
+      "svgPath": [
+        { "x": 110, "y": 115 },
+        { "x": 66, "y": 115 },
+        { "x": 32, "y": 95 }
+      ],
+      "gpsTrack": [
+        { "lat": 37.77496, "lng": -122.41940, "t": 0 },
+        { "lat": 37.77496, "lng": -122.41949, "t": 3 },
+        { "lat": 37.77500, "lng": -122.41956, "t": 6 }
+      ],
+      "intersections": [
+        {
+          "id": "int-studio-end",
+          "timestamp": 4.4,
+          "windowSeconds": 2.2,
+          "title": "Studio Alcove",
+          "options": [
+            {
+              "id": "opt-back-entrance",
+              "label": "Back: Entrance Corridor",
+              "direction": "back",
+              "targetNodeId": "entrance",
+              "startAtSeconds": 1.0
+            },
+            {
+              "id": "opt-studio-courtyard",
+              "label": "Turn Right: Atrium Courtyard",
+              "direction": "right",
+              "targetNodeId": "courtyard",
+              "startAtSeconds": 0
+            }
+          ]
+        }
+      ]
+    },
+    "courtyard": {
+      "id": "courtyard",
+      "title": "Atrium Courtyard",
+      "subtitle": "Central Plaza • Cam 03",
+      "videoUrl": "/demo/branching/atrium_courtyard.mp4",
+      "duration": 7,
+      "svgPath": [
+        { "x": 110, "y": 95 },
+        { "x": 110, "y": 54 },
+        { "x": 146, "y": 32 }
+      ],
+      "gpsTrack": [
+        { "lat": 37.77502, "lng": -122.41940, "t": 0 },
+        { "lat": 37.77510, "lng": -122.41940, "t": 3.5 },
+        { "lat": 37.77516, "lng": -122.41932, "t": 7 }
+      ],
+      "intersections": [
+        {
+          "id": "int-courtyard-fork",
+          "timestamp": 3.8,
+          "windowSeconds": 2.4,
+          "title": "Atrium Skybridge",
+          "options": [
+            {
+              "id": "opt-courtyard-rooftop",
+              "label": "Turn Right: Rooftop Terrace",
+              "direction": "right",
+              "targetNodeId": "rooftop",
+              "startAtSeconds": 0
+            },
+            {
+              "id": "opt-courtyard-studio",
+              "label": "Turn Left: Design Studio",
+              "direction": "left",
+              "targetNodeId": "studio",
+              "startAtSeconds": 0
+            },
+            {
+              "id": "opt-courtyard-back",
+              "label": "Back: Entrance Corridor",
+              "direction": "back",
+              "targetNodeId": "entrance",
+              "startAtSeconds": 0
+            }
+          ]
+        }
+      ]
+    },
+    "rooftop": {
+      "id": "rooftop",
+      "title": "Rooftop Terrace",
+      "subtitle": "Level 3 Deck • Cam 04",
+      "videoUrl": "/demo/branching/rooftop_terrace.mp4",
+      "duration": 6,
+      "svgPath": [
+        { "x": 146, "y": 32 },
+        { "x": 182, "y": 64 },
+        { "x": 182, "y": 118 }
+      ],
+      "gpsTrack": [
+        { "lat": 37.77516, "lng": -122.41932, "t": 0 },
+        { "lat": 37.77512, "lng": -122.41923, "t": 3 },
+        { "lat": 37.77502, "lng": -122.41923, "t": 6 }
+      ],
+      "intersections": [
+        {
+          "id": "int-rooftop-end",
+          "timestamp": 4.2,
+          "windowSeconds": 2.4,
+          "title": "Terrace Overlook",
+          "options": [
+            {
+              "id": "opt-rooftop-courtyard",
+              "label": "Turn Left: Atrium Courtyard",
+              "direction": "left",
+              "targetNodeId": "courtyard",
+              "startAtSeconds": 0
+            },
+            {
+              "id": "opt-rooftop-entrance",
+              "label": "Back: Entrance Corridor",
+              "direction": "back",
+              "targetNodeId": "entrance",
+              "startAtSeconds": 0
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "edges": [
+    { "from": "entrance", "to": "studio", "direction": "left", "label": "Design Studio", "atTimestamp": 3.2 },
+    { "from": "entrance", "to": "courtyard", "direction": "straight", "label": "Atrium Courtyard", "atTimestamp": 3.2 },
+    { "from": "entrance", "to": "rooftop", "direction": "right", "label": "Rooftop Terrace", "atTimestamp": 6.6 },
+    { "from": "studio", "to": "entrance", "direction": "back", "label": "Entrance", "atTimestamp": 4.4 },
+    { "from": "studio", "to": "courtyard", "direction": "right", "label": "Atrium Courtyard", "atTimestamp": 4.4 },
+    { "from": "courtyard", "to": "rooftop", "direction": "right", "label": "Rooftop Terrace", "atTimestamp": 3.8 },
+    { "from": "courtyard", "to": "studio", "direction": "left", "label": "Design Studio", "atTimestamp": 3.8 },
+    { "from": "rooftop", "to": "courtyard", "direction": "left", "label": "Atrium Courtyard", "atTimestamp": 4.2 },
+    { "from": "rooftop", "to": "entrance", "direction": "back", "label": "Entrance", "atTimestamp": 4.2 }
+  ]
+}

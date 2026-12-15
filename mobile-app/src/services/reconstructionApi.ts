@@ -1,0 +1,146 @@
+import type { GeoCoordinates, ReconstructionBackend, ReconstructionJob } from '../types/walkthrough';
+
+const STORAGE_KEY = 'walkthrough_api_base_url';
+const ENV_API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved !== null) {
+      return saved.replace(/\/$/, '');
+    }
+  }
+  return ENV_API_BASE;
+}
+
+export function setApiBaseUrl(url: string): void {
+  if (typeof window !== 'undefined') {
+    const cleaned = url.trim().replace(/\/$/, '');
+    if (cleaned) {
+      window.localStorage.setItem(STORAGE_KEY, cleaned);
+    } else {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+  }
+}
+
+export async function checkBackendHealth(baseUrl = getApiBaseUrl()): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(`${baseUrl}/api/health`, { signal: controller.signal });
+    window.clearTimeout(timer);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export interface SubmitReconstructionParams {
+  file: File;
+  backend: ReconstructionBackend;
+  gps?: GeoCoordinates;
+  fps?: number;
+}
+
+export async function submitReconstructionJob(
+  params: SubmitReconstructionParams
+): Promise<{ job: ReconstructionJob; simulated: boolean }> {
+  const apiBase = getApiBaseUrl();
+  const formData = new FormData();
+  formData.append('video', params.file);
+  formData.append('backend', params.backend);
+  formData.append('fps', String(params.fps ?? 2));
+  if (params.gps) {
+    formData.append('lat', String(params.gps.lat));
+    formData.append('lng', String(params.gps.lng));
+  }
+
+  try {
+    const controller = new AbortController();
+    // Allow up to 2 minutes for real mobile video uploads over Wi-Fi
+    const timer = window.setTimeout(() => controller.abort(), 120000);
+    const res = await fetch(`${apiBase}/api/reconstruct`, {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const job = (await res.json()) as ReconstructionJob;
+    return { job, simulated: false };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'Backend unreachable';
+    // Graceful local demo fallback when FastAPI backend is unreachable
+    const job: ReconstructionJob = {
+      job_id: `local-${Date.now().toString(36)}`,
+      status: 'queued',
+      progress: 8,
+      backend: params.backend,
+      message: `Backend unreachable (${reason}) — running local preview simulation`,
+      gps: params.gps ? { lat: params.gps.lat, lng: params.gps.lng } : null,
+      created_at: new Date().toISOString(),
+    };
+    return { job, simulated: true };
+  }
+}
+
+export async function pollReconstructionJob(
+  jobId: string,
+  simulated: boolean,
+  tick: number,
+  backend: ReconstructionBackend
+): Promise<ReconstructionJob> {
+  const apiBase = getApiBaseUrl();
+
+  if (!simulated) {
+    const res = await fetch(`${apiBase}/api/jobs/${encodeURIComponent(jobId)}`);
+    if (!res.ok) {
+      throw new Error(`Failed to fetch job ${jobId} (HTTP ${res.status})`);
+    }
+    const job = (await res.json()) as ReconstructionJob;
+    if (job.splat_url && job.splat_url.startsWith('/') && apiBase) {
+      job.splat_url = `${apiBase}${job.splat_url}`;
+    }
+    return job;
+  }
+
+  const stages: Array<Pick<ReconstructionJob, 'status' | 'progress' | 'message' | 'frames_extracted' | 'splat_url'>> = [
+    {
+      status: 'extracting_frames',
+      progress: 28,
+      message: 'Simulating ffmpeg keyframe extraction (2 fps)...',
+      frames_extracted: 18,
+    },
+    {
+      status: 'reconstructing',
+      progress: 62,
+      message: `Simulating ${backend} 3D Gaussian optimization...`,
+      frames_extracted: 24,
+    },
+    {
+      status: 'reconstructing',
+      progress: 88,
+      message: 'Exporting mobile-quantized .splat point cloud...',
+      frames_extracted: 24,
+    },
+    {
+      status: 'completed',
+      progress: 100,
+      message: 'Reconstruction ready (demo courtyard scene loaded)',
+      frames_extracted: 24,
+      splat_url: '/demo/courtyard.splat',
+    },
+  ];
+  const stage = stages[Math.min(tick, stages.length - 1)];
+  return {
+    job_id: jobId,
+    backend,
+    created_at: new Date().toISOString(),
+    ...stage,
+  };
+}

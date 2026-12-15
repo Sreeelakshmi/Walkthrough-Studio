@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="backdrop" x1="110" y1="70" x2="920" y2="960" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1e293b"/>
+      <stop offset=".52" stop-color="#101c31"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="310" y1="190" x2="760" y2="830" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#bae6fd" stop-opacity=".94"/>
+      <stop offset=".42" stop-color="#38bdf8" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#0284c7" stop-opacity=".92"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="278" y1="275" x2="750" y2="790" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e0f2fe"/>
+      <stop offset=".55" stop-color="#7dd3fc"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="260" y1="120" x2="770" y2="495" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity=".26"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="lens" cx="0" cy="0" r="1" gradientTransform="matrix(160 170 -170 160 458 424)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e0f2fe"/>
+      <stop offset=".34" stop-color="#7dd3fc"/>
+      <stop offset="1" stop-color="#0284c7"/>
+    </radialGradient>
+    <filter id="softGlow" x="110" y="110" width="804" height="812" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+  </defs>
+  <rect x="16" y="16" width="992" height="992" rx="224" fill="url(#backdrop)"/>
+  <path d="M193 246c132-103 308-151 487-125 71 10 136 33 190 66" stroke="#e0f2fe" stroke-opacity=".58" stroke-width="18" stroke-linecap="round" filter="url(#softGlow)"/>
+  <path d="M193 246c132-103 308-151 487-125 71 10 136 33 190 66" stroke="url(#sheen)" stroke-width="10" stroke-linecap="round"/>
+  <path d="m512 179 292 169v337L512 854 220 685V348l292-169Z" fill="#38bdf8" fill-opacity=".07" stroke="#38bdf8" stroke-opacity=".22" stroke-width="74"/>
+  <path d="m512 179 292 169v337L512 854 220 685V348l292-169Z" fill="url(#glass)" fill-opacity=".12" stroke="url(#edge)" stroke-linejoin="round" stroke-width="28"/>
+  <path d="M220 348 512 519l292-171M512 519v335M365 263l292 170v337M659 263 365 433v337" stroke="#bae6fd" stroke-opacity=".72" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m302 329 210-122 210 122" stroke="url(#sheen)" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="512" cy="519" r="143" fill="#0f172a" fill-opacity=".82" stroke="#e0f2fe" stroke-opacity=".95" stroke-width="24"/>
+  <circle cx="512" cy="519" r="111" fill="url(#lens)"/>
+  <circle cx="512" cy="519" r="68" fill="#0b1425" fill-opacity=".88" stroke="#bae6fd" stroke-opacity=".72" stroke-width="10"/>
+  <circle cx="512" cy="519" r="36" fill="#38bdf8"/>
+  <path d="M486 489a45 45 0 0 1 59-4" stroke="#fff" stroke-opacity=".62" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="278" cy="382" r="13" fill="#e0f2fe"/>
+  <circle cx="746" cy="382" r="13" fill="#bae6fd"/>
+  <circle cx="512" cy="806" r="13" fill="#e0f2fe"/>
+</svg>

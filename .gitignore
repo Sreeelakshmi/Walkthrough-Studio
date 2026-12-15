@@ -1,0 +1,20 @@
+# Node / Vite / Capacitor
+mobile-app/node_modules/
+mobile-app/dist/
+mobile-app/.vite/
+mobile-app/ios/App/Pods/
+mobile-app/ios/DerivedData/
+mobile-app/android/.gradle/
+mobile-app/android/build/
+mobile-app/android/app/build/
+
+# Python / FastAPI
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/.pytest_cache/
+backend/data/
+*.pyc
+
+# OS
+.DS_Store
