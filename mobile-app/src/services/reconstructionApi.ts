@@ -1,4 +1,4 @@
-import type { GeoCoordinates, ReconstructionBackend, ReconstructionJob } from '../types/walkthrough';
+import type { GeoCoordinates, ReconstructionBackend, ReconstructionJob, ReconstructionQuality } from '../types/walkthrough';
 
 const STORAGE_KEY = 'walkthrough_api_base_url';
 const ENV_API_BASE =
@@ -38,10 +38,12 @@ export async function checkBackendHealth(baseUrl = getApiBaseUrl()): Promise<boo
 }
 
 export interface SubmitReconstructionParams {
-  file: File;
+  file?: File;
   backend: ReconstructionBackend;
   gps?: GeoCoordinates;
   fps?: number;
+  quality?: ReconstructionQuality;
+  keyframes?: File[];
 }
 
 export async function submitReconstructionJob(
@@ -49,9 +51,18 @@ export async function submitReconstructionJob(
 ): Promise<{ job: ReconstructionJob; simulated: boolean }> {
   const apiBase = getApiBaseUrl();
   const formData = new FormData();
-  formData.append('video', params.file);
+  if (params.keyframes?.length) {
+    params.keyframes.forEach((frame, index) => {
+      formData.append('keyframes', frame, `frame_${String(index).padStart(5, '0')}.jpg`);
+    });
+  } else {
+    if (params.file) {
+      formData.append('video', params.file);
+    }
+  }
   formData.append('backend', params.backend);
   formData.append('fps', String(params.fps ?? 2));
+  formData.append('quality', params.quality ?? 'fast');
   if (params.gps) {
     formData.append('lat', String(params.gps.lat));
     formData.append('lng', String(params.gps.lng));
@@ -81,6 +92,7 @@ export async function submitReconstructionJob(
       status: 'queued',
       progress: 8,
       backend: params.backend,
+      quality: params.quality ?? 'fast',
       message: `Backend unreachable (${reason}) — running local preview simulation`,
       gps: params.gps ? { lat: params.gps.lat, lng: params.gps.lng } : null,
       created_at: new Date().toISOString(),
@@ -111,25 +123,31 @@ export async function pollReconstructionJob(
 
   const stages: Array<Pick<ReconstructionJob, 'status' | 'progress' | 'message' | 'frames_extracted' | 'splat_url'>> = [
     {
-      status: 'extracting_frames',
+      status: 'filtering_frames',
       progress: 28,
-      message: 'Simulating ffmpeg keyframe extraction (2 fps)...',
+      message: 'Filtering blurry frames and extracting at 2 fps...',
       frames_extracted: 18,
     },
     {
-      status: 'reconstructing',
+      status: 'aligning_cameras',
       progress: 62,
-      message: `Simulating ${backend} 3D Gaussian optimization...`,
+      message: `Aligning cameras with COLMAP sequential matching (${backend})...`,
       frames_extracted: 24,
     },
     {
-      status: 'reconstructing',
+      status: 'training_splats',
       progress: 88,
-      message: 'Exporting mobile-quantized .splat point cloud...',
+      message: 'Training 3D Gaussian splats...',
       frames_extracted: 24,
     },
     {
-      status: 'completed',
+      status: 'compressing',
+      progress: 96,
+      message: 'Compressing scene to .spz...',
+      frames_extracted: 24,
+    },
+    {
+      status: 'ready',
       progress: 100,
       message: 'Reconstruction ready (demo courtyard scene loaded)',
       frames_extracted: 24,
@@ -140,6 +158,8 @@ export async function pollReconstructionJob(
   return {
     job_id: jobId,
     backend,
+    quality: 'fast',
+    estimated_seconds_remaining: Math.max(5, Math.round((100 - stage.progress) * 0.45)),
     created_at: new Date().toISOString(),
     ...stage,
   };

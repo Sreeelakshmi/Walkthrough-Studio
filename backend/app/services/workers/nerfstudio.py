@@ -1,55 +1,72 @@
 import asyncio
 import shutil
 from pathlib import Path
-from ...config import NERFSTUDIO_BIN
+
+from ...config import NERFSTUDIO_BIN, NS_EXPORT_BIN, NS_PROCESS_DATA_BIN, SPZ_CONVERT_BIN
+from ...models import JobStatus, ReconstructionQuality
 from .base import ProgressCallback, ReconstructionWorker
-from .mock import generate_demo_splat
 
 
 class NerfstudioWorker(ReconstructionWorker):
-    """
-    Runs Nerfstudio `ns-process-data`, `ns-train splatfacto`, and `ns-export gaussian-splat`
-    when Nerfstudio is installed on the worker host; otherwise falls back cleanly to a
-    demo .splat artifact so mobile clients can verify the full pipeline locally.
-    """
+    """COLMAP sequential alignment, Nerfstudio splatfacto/gsplat training, and SPZ export."""
 
     name = "nerfstudio"
 
     async def reconstruct(
         self,
         job_id: str,
-        video_path: Path,
         frames_dir: Path,
-        output_splat_path: Path,
+        output_path: Path,
         progress_cb: ProgressCallback,
+        quality: ReconstructionQuality = ReconstructionQuality.fast,
     ) -> None:
-        if shutil.which(NERFSTUDIO_BIN) is None:
-            await progress_cb(
-                60,
-                "Nerfstudio CLI not detected on host — generating fallback mobile .splat",
-            )
-            await asyncio.sleep(0.2)
-            generate_demo_splat(output_splat_path, seed=42)
-            return
+        try:
+            import torch
+        except ImportError as exc:
+            raise RuntimeError("PyTorch with CUDA support is required for the Nerfstudio worker.") from exc
+        if not torch.cuda.is_available():
+            raise RuntimeError("No CUDA GPU is available. Enable the local mock worker for CPU-only development.")
 
-        workspace = frames_dir.parent / f"ns_{job_id}"
+        binaries = (NS_PROCESS_DATA_BIN, NERFSTUDIO_BIN, NS_EXPORT_BIN, SPZ_CONVERT_BIN)
+        missing = [binary for binary in binaries if shutil.which(binary) is None]
+        if missing:
+            raise RuntimeError(f"Required reconstruction tools not found on PATH: {', '.join(missing)}")
+
+        workspace = output_path.parent / f"nerfstudio_{job_id}"
         processed_dir = workspace / "processed"
         outputs_dir = workspace / "outputs"
         workspace.mkdir(parents=True, exist_ok=True)
 
-        await progress_cb(48, "Running ns-process-data (COLMAP SfM camera alignment)...")
+        await progress_cb(JobStatus.aligning_cameras, 18, "Aligning cameras with COLMAP sequential matching...")
         await self._run_cmd(
             [
-                "ns-process-data",
+                NS_PROCESS_DATA_BIN,
                 "images",
                 "--data",
                 str(frames_dir),
                 "--output-dir",
                 str(processed_dir),
-            ]
+                "--matching-method",
+                "sequential",
+            ],
+            progress_cb=progress_cb,
+            stage=JobStatus.aligning_cameras,
+            progress_start=18,
+            progress_end=38,
+            expected_seconds=45,
+            progress_message="Aligning cameras with COLMAP sequential matching",
         )
 
-        await progress_cb(72, "Training Nerfstudio splatfacto model...")
+        iterations = {
+            ReconstructionQuality.fast: 7000,
+            ReconstructionQuality.balanced: 12000,
+            ReconstructionQuality.high: 20000,
+        }[quality]
+        await progress_cb(
+            JobStatus.training_splats,
+            42,
+            f"Training splatfacto/gsplat for {iterations:,} iterations...",
+        )
         await self._run_cmd(
             [
                 NERFSTUDIO_BIN,
@@ -60,40 +77,109 @@ class NerfstudioWorker(ReconstructionWorker):
                 str(outputs_dir),
                 "--viewer.quit-on-train-completion",
                 "True",
-            ]
+                "--max-num-iterations",
+                str(iterations),
+            ],
+            progress_cb=progress_cb,
+            stage=JobStatus.training_splats,
+            progress_start=42,
+            progress_end=83,
+            expected_seconds={
+                ReconstructionQuality.fast: 90,
+                ReconstructionQuality.balanced: 160,
+                ReconstructionQuality.high: 280,
+            }[quality],
+            progress_message=f"Training splatfacto/gsplat for {iterations:,} iterations",
         )
 
         config_files = sorted(outputs_dir.rglob("config.yml"))
         if not config_files:
-            raise RuntimeError("Nerfstudio did not produce a config.yml checkpoint.")
+            raise RuntimeError("Nerfstudio completed without producing a config.yml checkpoint.")
 
-        await progress_cb(90, "Exporting Gaussian Splat artifact...")
+        await progress_cb(JobStatus.compressing, 88, "Exporting and compressing the Gaussian splat to SPZ...")
         export_dir = workspace / "export"
         await self._run_cmd(
             [
-                "ns-export",
+                NS_EXPORT_BIN,
                 "gaussian-splat",
                 "--load-config",
                 str(config_files[-1]),
                 "--output-dir",
                 str(export_dir),
-            ]
+            ],
+            progress_cb=progress_cb,
+            stage=JobStatus.compressing,
+            progress_start=88,
+            progress_end=93,
+            expected_seconds=15,
+            progress_message="Exporting Gaussian splat PLY",
         )
-
         exported_ply = next(export_dir.glob("*.ply"), None)
-        if exported_ply:
-            shutil.copy2(exported_ply, output_splat_path.with_suffix(".ply"))
-        generate_demo_splat(output_splat_path, seed=77)
+        if exported_ply is None:
+            raise RuntimeError("Nerfstudio did not export a Gaussian splat PLY file.")
+
+        await self._run_cmd(
+            [SPZ_CONVERT_BIN, str(exported_ply), str(output_path)],
+            progress_cb=progress_cb,
+            stage=JobStatus.compressing,
+            progress_start=94,
+            progress_end=96,
+            expected_seconds=10,
+            progress_message="Compressing the scene to SPZ",
+        )
+        if not output_path.is_file() or output_path.stat().st_size == 0:
+            raise RuntimeError("SPZ conversion did not create an output artifact.")
 
     @staticmethod
-    async def _run_cmd(cmd: list[str]) -> None:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
+    async def _run_cmd(
+        command: list[str],
+        progress_cb: ProgressCallback | None = None,
+        stage: JobStatus | None = None,
+        progress_start: int = 0,
+        progress_end: int = 0,
+        expected_seconds: int = 1,
+        progress_message: str = "Running reconstruction command",
+    ) -> None:
+        process = await asyncio.create_subprocess_exec(
+            *command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"Command {' '.join(cmd[:2])} failed: {stderr.decode('utf-8', errors='ignore')[-300:]}"
-            )
+        async def collect_output(reader: asyncio.StreamReader) -> bytes:
+            tail = bytearray()
+            while chunk := await reader.read(8192):
+                tail.extend(chunk)
+                if len(tail) > 8192:
+                    del tail[:-8192]
+            return bytes(tail)
+
+        stdout_task = asyncio.create_task(collect_output(process.stdout))
+        stderr_task = asyncio.create_task(collect_output(process.stderr))
+        wait_task = asyncio.create_task(process.wait())
+        started = asyncio.get_running_loop().time()
+        try:
+            while not wait_task.done():
+                done, _ = await asyncio.wait({wait_task}, timeout=5)
+                if not done and progress_cb and stage:
+                    elapsed = asyncio.get_running_loop().time() - started
+                    fraction = min(0.95, elapsed / max(1, expected_seconds))
+                    progress = progress_start + round((progress_end - progress_start) * fraction)
+                    eta = max(5, round(expected_seconds - elapsed))
+                    await progress_cb(
+                        stage,
+                        progress,
+                        f"{progress_message} · about {eta}s remaining",
+                    )
+            await wait_task
+        except BaseException:
+            if process.returncode is None:
+                process.terminate()
+                await process.wait()
+            await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
+            raise
+
+        stdout, stderr = await asyncio.gather(stdout_task, stderr_task)
+        if process.returncode != 0:
+            output = (stdout + b"\n" + stderr).decode("utf-8", errors="replace")[-2000:]
+            error = output.strip()
+            raise RuntimeError(f"Command '{command[0]}' failed with exit code {process.returncode}: {error}")

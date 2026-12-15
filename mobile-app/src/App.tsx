@@ -12,6 +12,7 @@ import {
 } from './services/reconstructionApi';
 import type {
   ReconstructionBackend,
+  ReconstructionQuality,
   ReconstructionJob,
   SplatSceneItem,
   WalkthroughTab,
@@ -39,10 +40,10 @@ export const App: React.FC = () => {
   );
   const [custom360Clip, setCustom360Clip] = useState<CustomVideoClip | null>(null);
 
-  // Poll reconstruction job until completed or failed
+  // Poll reconstruction job until ready or failed
   useEffect(() => {
     if (!activeJob) return;
-    if (activeJob.status === 'completed' || activeJob.status === 'failed') {
+    if (activeJob.status === 'ready' || activeJob.status === 'failed') {
       return;
     }
 
@@ -58,7 +59,7 @@ export const App: React.FC = () => {
         tick += 1;
         setActiveJob(updated);
 
-        if (updated.status === 'completed' && updated.splat_url) {
+        if (updated.status === 'ready' && updated.splat_url) {
           void triggerHaptic('success');
           setSplatScene({
             id: updated.job_id,
@@ -89,7 +90,8 @@ export const App: React.FC = () => {
 
   const handleStartReconstruction = async (
     media: CapturedMedia,
-    backend: ReconstructionBackend
+    backend: ReconstructionBackend,
+    quality: ReconstructionQuality = 'fast'
   ) => {
     setActiveTab('splat');
 
@@ -121,7 +123,7 @@ export const App: React.FC = () => {
       }
     }
 
-    if (!file) {
+    if (!file && !media.keyframes?.length) {
       setActiveJob({
         job_id: `err-${Date.now().toString(36)}`,
         status: 'failed',
@@ -134,10 +136,12 @@ export const App: React.FC = () => {
     }
 
     const { job, simulated } = await submitReconstructionJob({
-      file,
+      file: media.keyframes?.length ? undefined : file,
       backend,
       gps: media.gps,
       fps: 2,
+      quality,
+      keyframes: media.keyframes,
     });
     setIsSimulatedJob(simulated);
     setActiveJob(job);
@@ -149,6 +153,8 @@ export const App: React.FC = () => {
       title: media.name.replace(/\.[^/.]+$/, ''),
       url: media.url,
       gps: media.gps,
+      branchMarkers: media.branchMarkers,
+      durationSeconds: media.durationSeconds,
     });
     setActiveTab('branching');
   };
@@ -193,7 +199,7 @@ export const App: React.FC = () => {
         isOpen={captureOpen}
         activeTab={activeTab}
         onClose={() => setCaptureOpen(false)}
-        onStartReconstruction={(m, b) => void handleStartReconstruction(m, b)}
+        onStartReconstruction={(m, b, q) => void handleStartReconstruction(m, b, q)}
         onLoadBranchingClip={handleLoadBranchingClip}
         onLoad360Clip={handleLoad360Clip}
       />

@@ -3,6 +3,7 @@ import math
 import random
 import struct
 from pathlib import Path
+from ...models import JobStatus, ReconstructionQuality
 from .base import ProgressCallback, ReconstructionWorker
 
 
@@ -56,14 +57,14 @@ class MockSplatWorker(ReconstructionWorker):
     async def reconstruct(
         self,
         job_id: str,
-        video_path: Path,
         frames_dir: Path,
-        output_splat_path: Path,
+        output_path: Path,
         progress_cb: ProgressCallback,
+        quality: ReconstructionQuality = ReconstructionQuality.fast,
     ) -> None:
-        await progress_cb(55, "Building sparse camera poses from extracted frames...")
+        await progress_cb(JobStatus.aligning_cameras, 25, "Mock: aligning ordered camera frames...")
         await asyncio.sleep(0.2)
-        await progress_cb(80, "Quantizing Gaussian splat covariances for mobile WebGL...")
+        await progress_cb(JobStatus.training_splats, 65, "Mock: training demo splat...")
         await asyncio.sleep(0.2)
-        count = generate_demo_splat(output_splat_path, seed=hash(job_id) & 0xFFFF)
-        await progress_cb(95, f"Exported {count} mobile-ready Gaussian splats.")
+        count = generate_demo_splat(output_path, seed=hash(job_id) & 0xFFFF)
+        await progress_cb(JobStatus.compressing, 92, f"Mock: exported {count} demo splats.")

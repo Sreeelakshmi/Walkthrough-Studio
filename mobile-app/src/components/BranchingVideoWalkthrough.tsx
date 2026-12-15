@@ -109,7 +109,7 @@ export const BranchingVideoWalkthrough: React.FC<BranchingVideoWalkthroughProps>
       title: customClip.title,
       subtitle: 'Imported Phone Clip',
       videoUrl: customClip.url,
-      duration: 8,
+      duration: customClip.durationSeconds ?? 8,
       svgPath: [
         { x: 110, y: 162 },
         { x: 65, y: 145 },
@@ -122,20 +122,33 @@ export const BranchingVideoWalkthrough: React.FC<BranchingVideoWalkthroughProps>
           ]
         : GRAPH.nodes.entrance.gpsTrack,
       intersections: [
-        {
+        ...(customClip.branchMarkers?.map((marker) => ({
+          id: marker.id,
+          timestamp: marker.time,
+          windowSeconds: 2.4,
+          title: marker.label,
+          options: [{
+            id: `${marker.id}-route`,
+            label: marker.label,
+            direction: marker.direction,
+            targetNodeId: marker.direction === 'left'
+              ? 'studio'
+              : marker.direction === 'right'
+                ? 'rooftop'
+                : 'courtyard',
+          }],
+        })) ?? [{
           id: `${customId}-int`,
           timestamp: 3.0,
           windowSeconds: 3.0,
           title: 'Imported Clip Junction',
-          options: [
-            {
-              id: `${customId}-to-entrance`,
-              label: 'Connect: Entrance Corridor',
-              direction: 'straight',
-              targetNodeId: 'entrance',
-            },
-          ],
-        },
+          options: [{
+            id: `${customId}-to-entrance`,
+            label: 'Connect: Entrance Corridor',
+            direction: 'straight' as const,
+            targetNodeId: 'entrance',
+          }],
+        }]),
       ],
     };
     setNodesMap((prev) => ({ ...prev, [customId]: customNode }));

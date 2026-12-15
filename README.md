@@ -10,7 +10,7 @@ Cross-platform mobile application (**Android & iOS**) for capturing, reconstruct
 - **Mobile Gaussian Splatting Viewer** powered by `@mkkellogg/gaussian-splats-3d` with mobile performance tuning (`Eco` / `HD` toggle capping device pixel ratio, `halfPrecisionCovariancesOnGPU`, `sphericalHarmonicsDegree: 0`, and `sharedMemoryForWorkers: false` for Capacitor WebView compatibility).
 - **Touch & Motion Controls:** Virtual bottom-left thumbstick for walking forward/backward and strafing, touch drag-to-look, pinch-to-zoom, optional Gyroscope look (`DeviceOrientationEvent`), and a **Reset** camera button.
 - **Instant Demo Mode:** Preloads `/demo/courtyard.splat` immediately on launch.
-- **Video → 3D Pipeline:** Upload a recorded or gallery video via the FAB (`CaptureFabModal.tsx`) to `POST /api/reconstruct` and poll `GET /api/jobs/{job_id}` (with automatic local preview simulation when the backend is offline).
+- **Video → 3D Pipeline:** Upload a video or Guided Capture keyframes to `POST /api/reconstruct`; jobs persist in SQLite/PostgreSQL and report filtering, camera alignment, splat training, compression, and ready/failure stages.
 
 ### 2. Interactive / Branching Video Walkthrough (`BranchingVideoWalkthrough.tsx`)
 - **Full-Screen Video Player** (`playsInline`, mute toggle) with touch drag-to-pan, pinch-to-zoom, and optional gyroscope tilt look.
@@ -66,18 +66,19 @@ Walkthrough-Studio/
     ├── requirements.txt
     ├── pyproject.toml
     ├── app/
-    │   ├── main.py                      # FastAPI endpoints & /artifacts static mount
+    │   ├── main.py                      # FastAPI jobs, scenes, uploads, media ranges & health
     │   ├── config.py
     │   ├── models.py
     │   └── services/
-    │       ├── ffmpeg_extractor.py      # ffmpeg keyframe extraction
-    │       ├── job_manager.py           # Async job queue & artifact manager
+    │       ├── database.py              # Persistent SQLAlchemy job and scene records
+    │       ├── job_manager.py           # Persistent reconstruction queue
+    │       ├── pipeline.py              # Deployable GPU pipeline boundary
+    │       ├── storage.py               # Local or S3-compatible media storage
+    │       ├── ffmpeg_extractor.py      # 2 FPS extraction and OpenCV blur filtering
     │       └── workers/
     │           ├── base.py              # Pluggable worker interface
-    │           ├── nerfstudio.py        # Nerfstudio (splatfacto) CLI worker
-    │           ├── luma.py              # Luma AI Capture API adapter
-    │           ├── polycam.py           # Polycam API adapter
-    │           └── mock.py              # Local .splat generator for GPU-free dev
+    │           ├── nerfstudio.py        # COLMAP sequential + splatfacto/gsplat + SPZ export
+    │           └── mock.py              # Explicit local-only worker
     └── tests/
         └── test_api.py
 ```
@@ -92,10 +93,10 @@ cd mobile-app
 npm install
 npm run dev
 ```
-Open the Vite URL (for example `http://localhost:5173`) in your browser or mobile device on the same LAN (`vite --host` is enabled in `vite.config.ts`). All three tabs work immediately using the bundled demo media in `public/demo/`.
+Open the HTTPS Vite URL (for example `https://localhost:5173`) in your browser or mobile device on the same LAN (`vite --host` and a development certificate are enabled). Accept the browser's development-certificate warning when prompted. All three tabs work immediately using the bundled demo media in `public/demo/`.
 
 ### 2. Run the FastAPI Reconstruction Backend (Optional for Local Demo, Required for Live Uploads)
-Requires `ffmpeg` on your `PATH` (for frame extraction).
+Video reconstruction requires `ffmpeg`; GPU reconstruction also requires Nerfstudio/COLMAP, CUDA-enabled PyTorch, and the `spz-convert` executable. Keyframe uploads skip ffmpeg extraction. The mock worker is opt-in and only enabled outside production with `APP_ENV=development` and `WALKTHROUGH_MOCK=1`.
 ```bash
 cd backend
 python3 -m venv .venv
@@ -103,7 +104,12 @@ source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
-Vite proxies `/api/*` and `/artifacts/*` to `http://127.0.0.1:8000` automatically during `npm run dev`. For native device builds pointing to a remote or LAN server, set `VITE_API_BASE_URL=http://<YOUR_LAN_IP>:8000` before building.
+For a CPU-only local preview, set `APP_ENV=development` and `WALKTHROUGH_MOCK=1` before starting the server; the API rejects mock jobs in production.
+Vite proxies `/api/*` and `/artifacts/*` to `http://127.0.0.1:8000` automatically during `npm run dev`. For native device builds pointing to a remote or LAN server, set `VITE_API_BASE_URL` to the backend URL before building.
+
+The API persists jobs and scenes using `DATABASE_URL` (SQLite by default; `postgresql://...` uses psycopg). Media is stored under `backend/storage/` by default; set `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` to use an S3-compatible service such as Cloudflare R2. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list for hosted web clients. Uploads are limited to 250 MB by default (`MAX_UPLOAD_BYTES`).
+
+Available endpoints include `GET /api/health`, `GET /api/jobs/{job_id}`, scene graph CRUD at `/api/scenes`, and byte-range-enabled media at `/api/media/{scene_id}/{filename}`. Scene media can be uploaded with `POST /api/scenes/{scene_id}/media`.
 
 Run backend tests:
 ```bash

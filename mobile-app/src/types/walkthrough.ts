@@ -20,6 +20,13 @@ export interface GpsWaypoint {
 
 export type TurnDirection = 'left' | 'right' | 'straight' | 'back';
 
+export interface BranchCaptureMarker {
+  id: string;
+  time: number;
+  direction: Exclude<TurnDirection, 'back'>;
+  label: string;
+}
+
 export interface BranchOption {
   id: string;
   label: string;
@@ -97,16 +104,28 @@ export interface SplatSceneItem {
   cachedLocally?: boolean;
 }
 
-export type ReconstructionBackend = 'nerfstudio' | 'luma' | 'polycam' | 'mock';
+export type ReconstructionBackend = 'nerfstudio' | 'mock';
+export type ReconstructionQuality = 'fast' | 'balanced' | 'high';
 
 export interface ReconstructionJob {
   job_id: string;
-  status: 'queued' | 'extracting_frames' | 'reconstructing' | 'completed' | 'failed';
+  status:
+    | 'queued'
+    | 'filtering_frames'
+    | 'aligning_cameras'
+    | 'training_splats'
+    | 'compressing'
+    | 'ready'
+    | 'failed';
   progress: number;
   backend: ReconstructionBackend;
   message: string;
   splat_url?: string;
   frames_extracted?: number;
+  quality?: ReconstructionQuality;
+  estimated_seconds_remaining?: number;
   gps?: { lat: number; lng: number } | null;
   created_at: string;
+  updated_at?: string;
+  error_log?: string | null;
 }

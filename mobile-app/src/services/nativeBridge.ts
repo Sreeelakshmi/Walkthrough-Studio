@@ -3,7 +3,7 @@ import { Camera, MediaTypeSelection } from '@capacitor/camera';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Geolocation } from '@capacitor/geolocation';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
-import type { GeoCoordinates } from '../types/walkthrough';
+import type { BranchCaptureMarker, GeoCoordinates } from '../types/walkthrough';
 
 export interface CapturedMedia {
   name: string;
@@ -13,12 +13,23 @@ export interface CapturedMedia {
   gps?: GeoCoordinates;
   cachedPath?: string;
   nativeUri?: string;
+  keyframes?: File[];
+  branchMarkers?: BranchCaptureMarker[];
+  durationSeconds?: number;
 }
 
 const MAX_BASE64_CACHE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export function isNativePlatform(): boolean {
   return Capacitor.isNativePlatform();
+}
+
+export async function requestCameraCapturePermission(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  const permissions = await Camera.requestPermissions({ permissions: ['camera'] });
+  if (permissions.camera === 'denied') {
+    throw new Error('Camera permission denied. Enable camera access in the app settings, then retry.');
+  }
 }
 
 function normalizeFileUri(uri: string): string {
@@ -236,10 +247,7 @@ export async function recordVideoNative(): Promise<CapturedMedia | null> {
   if (!Capacitor.isNativePlatform()) {
     return null;
   }
-  const perms = await Camera.requestPermissions({ permissions: ['camera'] });
-  if (perms.camera === 'denied') {
-    throw new Error('Camera permission denied.');
-  }
+  await requestCameraCapturePermission();
   const result = await Camera.recordVideo({
     saveToGallery: false,
     isPersistent: true,
@@ -307,6 +315,23 @@ export async function requestGyroscopePermission(): Promise<boolean> {
     try {
       const state = await DeviceOrientationWithPermission.requestPermission();
       return state === 'granted';
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function requestMotionPermission(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('DeviceMotionEvent' in window)) {
+    return false;
+  }
+  const MotionEventWithPermission = window.DeviceMotionEvent as typeof DeviceMotionEvent & {
+    requestPermission?: () => Promise<'granted' | 'denied'>;
+  };
+  if (typeof MotionEventWithPermission.requestPermission === 'function') {
+    try {
+      return (await MotionEventWithPermission.requestPermission()) === 'granted';
     } catch {
       return false;
     }

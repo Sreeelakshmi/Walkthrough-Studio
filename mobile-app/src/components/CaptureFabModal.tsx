@@ -12,8 +12,10 @@ import {
 import type {
   GeoCoordinates,
   ReconstructionBackend,
+  ReconstructionQuality,
   WalkthroughTab,
 } from '../types/walkthrough';
+import { GuidedCapture } from './GuidedCapture';
 import {
   cacheAssetOffline,
   getCurrentGpsTag,
@@ -32,7 +34,7 @@ interface CaptureFabModalProps {
   isOpen: boolean;
   activeTab: WalkthroughTab;
   onClose: () => void;
-  onStartReconstruction: (media: CapturedMedia, backend: ReconstructionBackend) => void;
+  onStartReconstruction: (media: CapturedMedia, backend: ReconstructionBackend, quality: ReconstructionQuality) => void;
   onLoadBranchingClip: (media: CapturedMedia) => void;
   onLoad360Clip: (media: CapturedMedia) => void;
 }
@@ -50,6 +52,7 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
 
   const [targetTab, setTargetTab] = useState<WalkthroughTab>(activeTab);
   const [backend, setBackend] = useState<ReconstructionBackend>('nerfstudio');
+  const [quality, setQuality] = useState<ReconstructionQuality>('fast');
   const [gps, setGps] = useState<GeoCoordinates | undefined>();
   const [captured, setCaptured] = useState<CapturedMedia | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -60,6 +63,7 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
+  const [guidedOpen, setGuidedOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -128,6 +132,10 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
   const handleRecordClick = async () => {
     void triggerHaptic('medium');
     setErrorMsg('');
+    if (targetTab === 'splat' || targetTab === 'branching') {
+      setGuidedOpen(true);
+      return;
+    }
     if (isNativePlatform()) {
       try {
         setBusy(true);
@@ -198,7 +206,7 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
     if (!captured) return;
     void triggerHaptic('heavy');
     if (targetTab === 'splat') {
-      onStartReconstruction(captured, backend);
+      onStartReconstruction(captured, backend, quality);
     } else if (targetTab === 'branching') {
       onLoadBranchingClip(captured);
     } else {
@@ -208,6 +216,7 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
   };
 
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
       <div
         role="dialog"
@@ -277,8 +286,8 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
                 <div className="mt-3 space-y-3 rounded-xl border border-white/[0.08] bg-[#18181b] p-3">
                   <div>
                     <p className="mb-2 text-xs font-medium text-zinc-300">Engine &amp; Server Settings</p>
-                    <div className="grid grid-cols-4 gap-1">
-                      {(['nerfstudio', 'luma', 'polycam', 'mock'] as const).map((worker) => (
+                    <div className="grid grid-cols-2 gap-1">
+                     {(['nerfstudio', 'mock'] as const).map((worker) => (
                         <button
                           key={worker}
                           type="button"
@@ -286,6 +295,21 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
                           className={`rounded-md px-2 py-1.5 text-[11px] font-medium capitalize transition ${backend === worker ? 'bg-[#3f3f46] text-zinc-50' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'}`}
                         >
                           {worker}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="mb-2 text-xs font-medium text-zinc-300">Processing preset</p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['fast', 'balanced', 'high'] as const).map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setQuality(preset)}
+                          className={`rounded-md px-2 py-1.5 text-[11px] font-medium capitalize transition ${quality === preset ? 'bg-[#3f3f46] text-zinc-50' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'}`}
+                        >
+                          {preset}
                         </button>
                       ))}
                     </div>
@@ -431,5 +455,24 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
         </div>
       </div>
     </div>
+    <GuidedCapture
+      isOpen={guidedOpen}
+      gps={gps}
+      onClose={() => setGuidedOpen(false)}
+      onUseFallback={() => {
+        setGuidedOpen(false);
+        fileInputRef.current?.click();
+      }}
+      onCaptureComplete={(media, captureMode) => {
+        setGuidedOpen(false);
+        if (captureMode === 'branching') {
+          onLoadBranchingClip(media);
+          onClose();
+        } else {
+          void handleCapturedMedia(media);
+        }
+      }}
+    />
+    </>
   );
 };

@@ -1,12 +1,13 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Awaitable, Callable
+from ...models import JobStatus, ReconstructionQuality
 
-ProgressCallback = Callable[[int, str], Awaitable[None]]
+ProgressCallback = Callable[[JobStatus, int, str], Awaitable[None]]
 
 
 class ReconstructionWorker(ABC):
-    """Pluggable interface for converting extracted video frames/clips into a .splat file."""
+    """Pluggable interface for reconstructing a scene from ordered image frames."""
 
     name: str
 
@@ -14,9 +15,9 @@ class ReconstructionWorker(ABC):
     async def reconstruct(
         self,
         job_id: str,
-        video_path: Path,
         frames_dir: Path,
-        output_splat_path: Path,
+        output_path: Path,
         progress_cb: ProgressCallback,
+        quality: ReconstructionQuality = ReconstructionQuality.fast,
     ) -> None:
-        """Run 3D reconstruction and write a valid .splat binary to output_splat_path."""
+        """Run reconstruction and write the worker's native artifact to output_path."""

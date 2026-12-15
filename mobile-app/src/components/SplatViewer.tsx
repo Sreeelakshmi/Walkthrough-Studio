@@ -117,6 +117,7 @@ export const SplatViewer: React.FC<SplatViewerProps> = ({
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('eye');
   const [sceneInspectorOpen, setSceneInspectorOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [processingMinimized, setProcessingMinimized] = useState<boolean>(false);
   const activeScene = localAsset?.scene ?? scene;
 
   useEffect(() => {
@@ -627,16 +628,39 @@ try{const viewer=new GaussianSplats3D.Viewer({rootElement:document.querySelector
         </div>
 
         {activeJob && (
-          <div className="glass-surface pointer-events-auto mt-2 rounded-xl p-3">
-            <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
-              <span className="capitalize">{activeJob.backend} · {isSimulatedJob ? 'Local' : 'Server'} · {activeJob.status.replace('_', ' ')}</span>
-              <span className="tabular-nums text-zinc-400">{activeJob.progress}%</span>
+          processingMinimized ? (
+            <button
+              type="button"
+              onClick={() => setProcessingMinimized(false)}
+              className="glass-surface pointer-events-auto mt-2 flex max-w-full items-center gap-2 rounded-full px-3 py-2 text-[11px] text-zinc-100"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span className="whitespace-nowrap">Reconstructing · {activeJob.progress}% · ~{activeJob.estimated_seconds_remaining ?? 45}s left</span>
+            </button>
+          ) : (
+            <div className="glass-surface pointer-events-auto mt-2 rounded-xl p-3">
+              <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
+                <span className="capitalize">{activeJob.backend} · {isSimulatedJob ? 'Local' : 'Server'} · {activeJob.progress}%</span>
+                <button type="button" onClick={() => setProcessingMinimized(true)} className="rounded-md px-2 py-1 text-[10px] text-zinc-400 hover:bg-white/5 hover:text-zinc-200">Minimize</button>
+              </div>
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#2A2A2F]">
+                <div className="h-full bg-zinc-300 transition-all" style={{ width: `${activeJob.progress}%` }} />
+              </div>
+              <p className="mt-2 text-[11px] font-medium text-zinc-200">
+                {activeJob.progress < 25
+                  ? 'Filtering blurry frames'
+                  : activeJob.progress < 50
+                    ? 'Aligning cameras'
+                    : activeJob.progress < 92
+                      ? 'Training 3D splats'
+                      : 'Compressing .spz'}
+              </p>
+              <p className="mt-1 text-[10px] text-zinc-400">
+                {activeJob.message}
+                {activeJob.estimated_seconds_remaining ? ` · ~${activeJob.estimated_seconds_remaining}s left` : ''}
+              </p>
             </div>
-            <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#2A2A2F]">
-              <div className="h-full bg-zinc-300 transition-all" style={{ width: `${activeJob.progress}%` }} />
-            </div>
-            <p className="mt-1 text-[11px] text-zinc-400">{activeJob.message}</p>
-          </div>
+          )
         )}
       </div>
 
