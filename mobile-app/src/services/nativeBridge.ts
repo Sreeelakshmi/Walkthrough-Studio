@@ -14,6 +14,7 @@ export interface CapturedMedia {
   cachedPath?: string;
   nativeUri?: string;
   keyframes?: File[];
+  keyframeAngles?: Array<{ ring: number; slice: number; yaw: number; pitch: number }>;
   branchMarkers?: BranchCaptureMarker[];
   durationSeconds?: number;
 }

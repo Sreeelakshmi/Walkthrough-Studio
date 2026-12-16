@@ -8,6 +8,7 @@ import type { CustomVideoClip } from './components/branchingHelpers';
 import { triggerHaptic, type CapturedMedia } from './services/nativeBridge';
 import {
   pollReconstructionJob,
+  stitchPanoramaKeyframes,
   submitReconstructionJob,
 } from './services/reconstructionApi';
 import type {
@@ -111,7 +112,7 @@ export const App: React.FC = () => {
     }
 
     let file = media.file;
-    if (!file && media.url) {
+    if (!file && media.url && !media.keyframes?.length) {
       try {
         const res = await fetch(media.url);
         const blob = await res.blob();
@@ -164,6 +165,20 @@ export const App: React.FC = () => {
       id: `${Date.now()}`,
       title: media.name.replace(/\.[^/.]+$/, ''),
       url: media.url,
+      kind: 'video',
+      gps: media.gps,
+    });
+    setActiveTab('360');
+  };
+
+  const handleStitchPanorama = async (media: CapturedMedia) => {
+    const keyframes = media.keyframes ?? [];
+    const result = await stitchPanoramaKeyframes(keyframes, media.keyframeAngles);
+    setCustom360Clip({
+      id: result.scene_id,
+      title: 'Guided 360° Panorama',
+      url: result.panorama_url,
+      kind: 'panorama',
       gps: media.gps,
     });
     setActiveTab('360');
@@ -202,6 +217,7 @@ export const App: React.FC = () => {
         onStartReconstruction={(m, b, q) => void handleStartReconstruction(m, b, q)}
         onLoadBranchingClip={handleLoadBranchingClip}
         onLoad360Clip={handleLoad360Clip}
+        onStitchPanorama={handleStitchPanorama}
       />
     </main>
   );

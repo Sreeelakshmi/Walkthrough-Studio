@@ -1,4 +1,5 @@
 import atexit
+import json
 import os
 import shutil
 import tempfile
@@ -18,6 +19,7 @@ atexit.register(shutil.rmtree, TEST_STORAGE, ignore_errors=True)
 
 from app.main import app
 from app.services.job_manager import JobManager
+from app.services.panorama_stitcher import stitch_panorama
 
 
 @pytest.fixture(scope="module")
@@ -209,6 +211,72 @@ def test_scene_graph_crud_and_scene_media_range(client: TestClient):
     deleted = client.delete("/api/scenes/branching-demo")
     assert deleted.status_code == 204
     assert all(scene["id"] != "branching-demo" for scene in client.get("/api/scenes").json())
+
+
+def test_guided_panorama_stitch_stores_still_scene_and_range_media(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def fake_stitch(frames_dir: Path, output_path: Path) -> int:
+        assert len(list(frames_dir.iterdir())) == 16
+        output_path.write_bytes(b"stitched-panorama")
+        return 16
+
+    monkeypatch.setattr("app.main.stitch_panorama", fake_stitch)
+    frame_files = [
+        ("keyframes", (f"panorama_{index:03d}.jpg", _sharp_frame(index), "image/jpeg"))
+        for index in range(16)
+    ]
+    angle_data = [
+        {"ring": 0, "slice": index, "yaw": index * 22.5, "pitch": 0}
+        for index in range(16)
+    ]
+    response = client.post(
+        "/api/panorama/stitch",
+        data={"keyframe_angles": json.dumps(angle_data)},
+        files=frame_files,
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result["frame_count"] == 16
+
+    scenes = client.get("/api/scenes").json()
+    scene = next(scene for scene in scenes if scene["id"] == result["scene_id"])
+    assert scene["mode"] == "panorama"
+    assert len(scene["data"]["keyframe_angles"]) == 16
+
+    ranged = client.get(result["panorama_url"], headers={"Range": "bytes=0-6"})
+    assert ranged.status_code == 206
+    assert ranged.content == b"stitche"
+
+
+def test_guided_panorama_requires_sixteen_keyframes(client: TestClient):
+    files = [
+        ("keyframes", (f"frame_{index}.jpg", _sharp_frame(index), "image/jpeg"))
+        for index in range(15)
+    ]
+    response = client.post("/api/panorama/stitch", files=files)
+    assert response.status_code == 422
+    assert "16 and 48" in response.json()["detail"]
+
+
+def test_stitcher_returns_a_two_to_one_equirectangular_image(tmp_path: Path):
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    rng = np.random.default_rng(42)
+    source = rng.integers(0, 256, (320, 2048, 3), dtype=np.uint8)
+    for index in range(16):
+        x = index * 90
+        assert cv2.imwrite(
+            str(frames_dir / f"frame_{index:03d}.jpg"),
+            source[:, x:x + 320],
+        )
+
+    output = tmp_path / "panorama.jpg"
+    assert stitch_panorama(frames_dir, output) == 16
+    result = cv2.imread(str(output))
+    assert result is not None
+    assert result.shape[:2] == (1024, 2048)
 
 
 def test_range_not_satisfiable_returns_416(client: TestClient):

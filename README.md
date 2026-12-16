@@ -11,6 +11,7 @@ Cross-platform mobile application (**Android & iOS**) for capturing, reconstruct
 - **Touch & Motion Controls:** Virtual bottom-left thumbstick for walking forward/backward and strafing, touch drag-to-look, pinch-to-zoom, optional Gyroscope look (`DeviceOrientationEvent`), and a **Reset** camera button.
 - **Instant Demo Mode:** Preloads `/demo/courtyard.splat` immediately on launch.
 - **Video → 3D Pipeline:** Upload a video or Guided Capture keyframes to `POST /api/reconstruct`; jobs persist in SQLite/PostgreSQL and report filtering, camera alignment, splat training, compression, and ready/failure stages.
+- **Focus Capture:** Guided 3D Splat Room records up to 60 blur-gated 1080p keyframes while walking the perimeter; 30 frames unlock reconstruction.
 
 ### 2. Interactive / Branching Video Walkthrough (`BranchingVideoWalkthrough.tsx`)
 - **Full-Screen Video Player** (`playsInline`, mute toggle) with touch drag-to-pan, pinch-to-zoom, and optional gyroscope tilt look.
@@ -19,10 +20,11 @@ Cross-platform mobile application (**Android & iOS**) for capturing, reconstruct
 
 ### 3. True 360° Video Walkthrough (`Video360Viewer.tsx`)
 - **Photo Sphere Viewer 5** (`@photo-sphere-viewer/core`) configured with:
-  - `@photo-sphere-viewer/equirectangular-video-adapter` + `@photo-sphere-viewer/video-plugin`
+  - `@photo-sphere-viewer/equirectangular-video-adapter` + `@photo-sphere-viewer/video-plugin` for clips, and the core equirectangular adapter for still panoramas
   - `@photo-sphere-viewer/gyroscope-plugin` (with iOS motion permission prompt)
   - `@photo-sphere-viewer/markers-plugin` for timestamp-synced info cards and scene-jump arrows defined in `src/data/scenes360.json`
 - **Mobile Overlay:** Play/pause, timeline scrubber, gyroscope toggle, mute toggle, and a horizontal swipeable scene selector.
+- **Guided Panorama Capture:** Three relative-orientation sweep rings, 16 stable keyframes per ring, and `POST /api/panorama/stitch` to persist and display a stitched equirectangular still.
 
 ### Native Capacitor 9 Plugins (`src/services/nativeBridge.ts`)
 - `@capacitor/camera` (`recordVideo` & `chooseFromGallery` with browser file-input fallback)
@@ -53,7 +55,7 @@ Walkthrough-Studio/
 │       ├── data/
 │       │   ├── branchingGraph.json      # Nodes, edges, floorplan & GPS tracks
 │       │   └── scenes360.json           # 360° scenes & timestamp-synced hotspots
-│       ├── services/
+│   ├── services/
 │       │   ├── nativeBridge.ts          # Capacitor 9 plugin wrappers + web fallbacks
 │       │   └── reconstructionApi.ts     # FastAPI client + offline simulation fallback
 │       └── components/
@@ -74,6 +76,7 @@ Walkthrough-Studio/
     │       ├── job_manager.py           # Persistent reconstruction queue
     │       ├── pipeline.py              # Deployable GPU pipeline boundary
     │       ├── storage.py               # Local or S3-compatible media storage
+    │       ├── panorama_stitcher.py     # OpenCV guided-keyframe panorama stitching
     │       ├── ffmpeg_extractor.py      # 2 FPS extraction and OpenCV blur filtering
     │       └── workers/
     │           ├── base.py              # Pluggable worker interface
@@ -109,7 +112,7 @@ Vite proxies `/api/*` and `/artifacts/*` to `http://127.0.0.1:8000` automaticall
 
 The API persists jobs and scenes using `DATABASE_URL` (SQLite by default; `postgresql://...` uses psycopg). Media is stored under `backend/storage/` by default; set `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` to use an S3-compatible service such as Cloudflare R2. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list for hosted web clients. Uploads are limited to 250 MB by default (`MAX_UPLOAD_BYTES`).
 
-Available endpoints include `GET /api/health`, `GET /api/jobs/{job_id}`, scene graph CRUD at `/api/scenes`, and byte-range-enabled media at `/api/media/{scene_id}/{filename}`. Scene media can be uploaded with `POST /api/scenes/{scene_id}/media`.
+Available endpoints include `GET /api/health`, `GET /api/jobs/{job_id}`, `POST /api/panorama/stitch` (16–48 guided keyframes), scene graph CRUD at `/api/scenes`, and byte-range-enabled media at `/api/media/{scene_id}/{filename}`. Scene media can be uploaded with `POST /api/scenes/{scene_id}/media`.
 
 Run backend tests:
 ```bash

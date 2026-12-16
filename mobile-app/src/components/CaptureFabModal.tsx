@@ -37,6 +37,7 @@ interface CaptureFabModalProps {
   onStartReconstruction: (media: CapturedMedia, backend: ReconstructionBackend, quality: ReconstructionQuality) => void;
   onLoadBranchingClip: (media: CapturedMedia) => void;
   onLoad360Clip: (media: CapturedMedia) => void;
+  onStitchPanorama: (media: CapturedMedia) => Promise<void>;
 }
 
 export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
@@ -46,6 +47,7 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
   onStartReconstruction,
   onLoadBranchingClip,
   onLoad360Clip,
+  onStitchPanorama,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recordInputRef = useRef<HTMLInputElement | null>(null);
@@ -132,7 +134,7 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
   const handleRecordClick = async () => {
     void triggerHaptic('medium');
     setErrorMsg('');
-    if (targetTab === 'splat' || targetTab === 'branching') {
+    if (targetTab === 'splat' || targetTab === '360') {
       setGuidedOpen(true);
       return;
     }
@@ -458,6 +460,7 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
     <GuidedCapture
       isOpen={guidedOpen}
       gps={gps}
+      initialMode={targetTab === '360' ? 'panorama' : 'splat'}
       onClose={() => setGuidedOpen(false)}
       onUseFallback={() => {
         setGuidedOpen(false);
@@ -465,11 +468,20 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
       }}
       onCaptureComplete={(media, captureMode) => {
         setGuidedOpen(false);
-        if (captureMode === 'branching') {
-          onLoadBranchingClip(media);
+        if (captureMode === 'splat') {
+          onStartReconstruction(media, backend, quality);
           onClose();
         } else {
-          void handleCapturedMedia(media);
+          setBusy(true);
+          setErrorMsg('');
+          setStatusMessage('Stitching guided panorama…');
+          void onStitchPanorama(media)
+            .then(onClose)
+            .catch((cause: unknown) => {
+              setErrorMsg(cause instanceof Error ? cause.message : 'Panorama stitching failed.');
+              setStatusMessage('');
+            })
+            .finally(() => setBusy(false));
         }
       }}
     />

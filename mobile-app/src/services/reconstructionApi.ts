@@ -46,6 +46,63 @@ export interface SubmitReconstructionParams {
   keyframes?: File[];
 }
 
+export interface PanoramaStitchResult {
+  scene_id: string;
+  panorama_url: string;
+  frame_count: number;
+}
+
+export async function stitchPanoramaKeyframes(
+  keyframes: File[],
+  keyframeAngles?: Array<{ ring: number; slice: number; yaw: number; pitch: number }>
+): Promise<PanoramaStitchResult> {
+  if (keyframes.length < 16 || keyframes.length > 48) {
+    throw new Error('A guided panorama requires between 16 and 48 captured keyframes.');
+  }
+
+  const formData = new FormData();
+  keyframes.forEach((frame, index) => {
+    formData.append('keyframes', frame, `panorama_${String(index).padStart(3, '0')}.jpg`);
+  });
+  if (keyframeAngles?.length) {
+    formData.append('keyframe_angles', JSON.stringify(keyframeAngles));
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 120000);
+  try {
+    const apiBase = getApiBaseUrl();
+    const response = await fetch(`${apiBase}/api/panorama/stitch`, {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    });
+    const responseText = await response.text();
+    let result: PanoramaStitchResult & { detail?: string };
+    try {
+      result = JSON.parse(responseText) as PanoramaStitchResult & { detail?: string };
+    } catch {
+      throw new Error(
+        response.ok
+          ? 'Panorama service returned an invalid response.'
+          : `Panorama stitching failed (HTTP ${response.status}).`
+      );
+    }
+    if (!response.ok) {
+      throw new Error(result.detail || `Panorama stitching failed (HTTP ${response.status}).`);
+    }
+    if (!result.scene_id || !result.panorama_url) {
+      throw new Error('Panorama service returned an incomplete result.');
+    }
+    if (result.panorama_url.startsWith('/') && apiBase) {
+      result.panorama_url = `${apiBase}${result.panorama_url}`;
+    }
+    return result;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function submitReconstructionJob(
   params: SubmitReconstructionParams
 ): Promise<{ job: ReconstructionJob; simulated: boolean }> {

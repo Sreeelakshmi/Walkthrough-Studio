@@ -6,6 +6,7 @@ export interface CustomVideoClip {
   id: string;
   title: string;
   url: string;
+  kind?: 'video' | 'panorama';
   gps?: GeoCoordinates;
   branchMarkers?: BranchCaptureMarker[];
   durationSeconds?: number;

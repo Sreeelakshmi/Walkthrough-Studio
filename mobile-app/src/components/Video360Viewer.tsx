@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Viewer } from '@photo-sphere-viewer/core';
+import { EquirectangularAdapter, Viewer } from '@photo-sphere-viewer/core';
 import { EquirectangularVideoAdapter } from '@photo-sphere-viewer/equirectangular-video-adapter';
 import { VideoPlugin } from '@photo-sphere-viewer/video-plugin';
 import { GyroscopePlugin } from '@photo-sphere-viewer/gyroscope-plugin';
@@ -57,9 +57,10 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
     const newScene: Scene360 = {
       id: customId,
       title: customClip.title,
-      subtitle: 'Imported 360° Clip',
+      subtitle: customClip.kind === 'panorama' ? 'Stitched guided panorama' : 'Imported 360° Clip',
       videoUrl: customClip.url,
-      duration: 8,
+      mediaType: customClip.kind ?? 'video',
+      duration: customClip.kind === 'panorama' ? 0 : 8,
       accentColor: '#38bdf8',
       gps: customClip.gps
         ? { lat: customClip.gps.lat, lng: customClip.gps.lng }
@@ -122,18 +123,20 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
     if (!container) return;
 
     let disposed = false;
+    const stillPanorama = activeScene.mediaType === 'panorama';
 
     const viewer = new Viewer({
       container,
-      adapter: EquirectangularVideoAdapter.withConfig({
-        autoplay: false,
-        muted: true,
-      }),
+      adapter: stillPanorama
+        ? EquirectangularAdapter
+        : EquirectangularVideoAdapter.withConfig({
+            autoplay: false,
+            muted: true,
+          }),
       plugins: [
-        VideoPlugin.withConfig({
-          progressbar: false,
-          bigbutton: false,
-        }),
+        ...(!stillPanorama
+          ? [VideoPlugin.withConfig({ progressbar: false, bigbutton: false })]
+          : []),
         GyroscopePlugin.withConfig({
           touchmove: true,
           roll: false,
@@ -149,7 +152,9 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
     });
 
     viewerRef.current = viewer;
-    const videoPlugin = viewer.getPlugin(VideoPlugin) as VideoPlugin;
+    const videoPlugin = stillPanorama
+      ? null
+      : viewer.getPlugin(VideoPlugin) as VideoPlugin;
     const gyroPlugin = viewer.getPlugin(GyroscopePlugin) as GyroscopePlugin;
     const markersPlugin = viewer.getPlugin(MarkersPlugin) as MarkersPlugin;
 
@@ -157,11 +162,11 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
     gyroPluginRef.current = gyroPlugin;
     markersPluginRef.current = markersPlugin;
 
-    videoPlugin.addEventListener('play-pause', (e) => {
+    videoPlugin?.addEventListener('play-pause', (e) => {
       if (!disposed) setPlaying(e.playing);
     });
 
-    videoPlugin.addEventListener('progress', (e) => {
+    videoPlugin?.addEventListener('progress', (e) => {
       if (disposed) return;
       setCurrentTime(e.time);
       if (e.duration > 0) setDuration(e.duration);
@@ -192,7 +197,7 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
       markersPluginRef.current = null;
       viewer.destroy();
     };
-  }, []);
+  }, [activeScene.mediaType]);
 
   // Load / switch active 360° scene panorama + hotspots
   useEffect(() => {
@@ -206,9 +211,10 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
     setDuration(activeScene.duration);
 
     const loadPanorama = async () => {
+      setPlaying(false);
       const { playableUrl } = await cacheAssetOffline(
         activeScene.videoUrl,
-        `360_${activeScene.id}.mp4`
+        `360_${activeScene.id}.${activeScene.mediaType === 'panorama' ? 'jpg' : 'mp4'}`
       );
       if (cancelled) return;
 
@@ -225,7 +231,7 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
     return () => {
       cancelled = true;
     };
-  }, [activeScene.id, activeScene.videoUrl]);
+  }, [activeScene.id, activeScene.mediaType, activeScene.videoUrl]);
 
   const handleTogglePlay = () => {
     void triggerHaptic('light');
@@ -288,7 +294,7 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
           </div>
 
           <div className="pointer-events-auto flex items-center gap-1.5">
-            <button
+            {activeScene.mediaType !== 'panorama' && <button
               type="button"
               onClick={handleToggleMute}
               aria-label={muted ? 'Unmute 360 audio' : 'Mute 360 audio'}
@@ -296,7 +302,7 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
               className="glass-control flex h-9 w-9 items-center justify-center rounded-xl text-slate-100 active:scale-95"
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
+            </button>}
 
             <button
               type="button"
@@ -365,44 +371,52 @@ export const Video360Viewer: React.FC<Video360ViewerProps> = ({ customClip }) =>
                   />
                   <div>
                     <div className="text-[11px] font-bold leading-tight">{scene.title}</div>
-                    <div className="text-[9px] text-[#8E8E93]">{scene.hotspots.length} hotspots</div>
+                    <div className="text-[9px] text-[#8E8E93]">
+                      {scene.mediaType === 'panorama' ? 'Still panorama' : `${scene.hotspots.length} hotspots`}
+                    </div>
                   </div>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-3">
-            <div aria-hidden="true" className="h-12 w-12 shrink-0" />
-            <div className="glass-surface flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full px-2.5">
-              <button
-                type="button"
-                onClick={handleTogglePlay}
-                aria-label={playing ? 'Pause 360 video' : 'Play 360 video'}
-                title={playing ? 'Pause 360 video' : 'Play 360 video'}
-                className="glass-control flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#F4F4F5]"
-              >
-                {playing ? <Pause className="h-4 w-4" strokeWidth={1.5} /> : <Play className="h-4 w-4" strokeWidth={1.5} />}
-              </button>
-              <span className="tabular-nums w-7 shrink-0 text-[9px] font-mono text-[#8E8E93]">{currentTime.toFixed(1)}s</span>
-              <input
-                type="range"
-                min={0}
-                max={duration || 1}
-                step={0.05}
-                value={Math.min(currentTime, duration || 1)}
-                onChange={(event) => {
-                  const time = Number(event.target.value);
-                  setCurrentTime(time);
-                  videoPluginRef.current?.setTime(time);
-                  syncMarkerVisibility(time);
-                }}
-                aria-label="360 video scrubber"
-                className="walkthrough-range h-4 min-w-0 flex-1"
-              />
-              <span className="tabular-nums w-7 shrink-0 text-right text-[9px] font-mono text-[#8E8E93]">{duration.toFixed(1)}s</span>
+          {activeScene.mediaType === 'panorama' ? (
+            <div className="glass-surface flex h-12 items-center justify-center rounded-full text-xs font-medium text-slate-200">
+              Guided equirectangular panorama · drag to look around
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-3">
+              <div aria-hidden="true" className="h-12 w-12 shrink-0" />
+              <div className="glass-surface flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full px-2.5">
+                <button
+                  type="button"
+                  onClick={handleTogglePlay}
+                  aria-label={playing ? 'Pause 360 video' : 'Play 360 video'}
+                  title={playing ? 'Pause 360 video' : 'Play 360 video'}
+                  className="glass-control flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#F4F4F5]"
+                >
+                  {playing ? <Pause className="h-4 w-4" strokeWidth={1.5} /> : <Play className="h-4 w-4" strokeWidth={1.5} />}
+                </button>
+                <span className="tabular-nums w-7 shrink-0 text-[9px] font-mono text-[#8E8E93]">{currentTime.toFixed(1)}s</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={duration || 1}
+                  step={0.05}
+                  value={Math.min(currentTime, duration || 1)}
+                  onChange={(event) => {
+                    const time = Number(event.target.value);
+                    setCurrentTime(time);
+                    videoPluginRef.current?.setTime(time);
+                    syncMarkerVisibility(time);
+                  }}
+                  aria-label="360 video scrubber"
+                  className="walkthrough-range h-4 min-w-0 flex-1"
+                />
+                <span className="tabular-nums w-7 shrink-0 text-right text-[9px] font-mono text-[#8E8E93]">{duration.toFixed(1)}s</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

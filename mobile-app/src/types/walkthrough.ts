@@ -87,6 +87,7 @@ export interface Scene360 {
   title: string;
   subtitle: string;
   videoUrl: string;
+  mediaType?: 'video' | 'panorama';
   duration: number;
   accentColor: string;
   gps: { lat: number; lng: number };

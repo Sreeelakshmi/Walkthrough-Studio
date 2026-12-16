@@ -1,4 +1,5 @@
 import asyncio
+import json
 import mimetypes
 import re
 import shutil
@@ -37,6 +38,7 @@ from .models import (
 )
 from .services.database import SceneRow, SessionLocal
 from .services.job_manager import job_manager
+from .services.panorama_stitcher import stitch_panorama
 from .services.storage import storage_service
 
 VIDEO_EXTENSIONS = {".mp4", ".mov"}
@@ -292,6 +294,94 @@ async def delete_scene(scene_id: str) -> None:
         session.delete(row)
         session.commit()
     await asyncio.to_thread(storage_service.delete_prefix, f"scenes/{scene_id}")
+
+
+@app.post("/api/panorama/stitch", status_code=201)
+async def create_stitched_panorama(
+    keyframes: list[UploadFile] = File(...),
+    keyframe_angles: Optional[str] = Form(None),
+) -> dict[str, object]:
+    if not 16 <= len(keyframes) <= 48:
+        raise HTTPException(
+            status_code=422,
+            detail="A guided panorama requires between 16 and 48 keyframes.",
+        )
+    for frame in keyframes:
+        _validated_suffix(frame, FRAME_EXTENSIONS, "Panorama keyframe")
+
+    angles: list[dict[str, object]] | None = None
+    if keyframe_angles:
+        try:
+            parsed_angles = json.loads(keyframe_angles)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=422, detail="keyframe_angles must be valid JSON.") from exc
+        if not isinstance(parsed_angles, list) or len(parsed_angles) != len(keyframes):
+            raise HTTPException(
+                status_code=422,
+                detail="keyframe_angles must contain one entry per uploaded keyframe.",
+            )
+        angles = parsed_angles
+
+    scene_id = uuid.uuid4().hex
+    staging_dir = JOBS_DIR / f"panorama_{scene_id}"
+    frames_dir = staging_dir / "frames"
+    output_path = staging_dir / "panorama.jpg"
+    staging_dir.mkdir(parents=True, exist_ok=False)
+    total_bytes = 0
+    try:
+        frames_dir.mkdir()
+        for index, frame in enumerate(keyframes):
+            suffix = Path(frame.filename or "").suffix.lower()
+            destination = frames_dir / f"frame_{index:03d}{suffix}"
+            total_bytes += await _write_upload(frame, destination, MAX_UPLOAD_BYTES - total_bytes)
+
+        try:
+            frame_count = await asyncio.to_thread(stitch_panorama, frames_dir, output_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        storage_key = f"scenes/{scene_id}/panorama.jpg"
+        try:
+            await asyncio.to_thread(storage_service.put_file, output_path, storage_key, "image/jpeg")
+        except Exception as exc:
+            await asyncio.to_thread(storage_service.delete_prefix, f"scenes/{scene_id}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Panorama storage could not be reached: {exc}",
+            ) from exc
+        panorama_url = f"/api/media/{scene_id}/panorama.jpg"
+        now = datetime.now(timezone.utc).isoformat()
+        payload: dict[str, object] = {
+            "panorama_url": panorama_url,
+            "frame_count": frame_count,
+        }
+        if angles is not None:
+            payload["keyframe_angles"] = angles
+
+        try:
+            with SessionLocal() as session:
+                session.add(
+                    SceneRow(
+                        scene_id=scene_id,
+                        title="Guided 360° Panorama",
+                        mode=SceneMode.panorama.value,
+                        payload=payload,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                session.commit()
+        except Exception:
+            await asyncio.to_thread(storage_service.delete_prefix, f"scenes/{scene_id}")
+            raise
+
+        return {
+            "scene_id": scene_id,
+            "panorama_url": panorama_url,
+            "frame_count": frame_count,
+        }
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
 
 
 @app.post("/api/scenes/{scene_id}/media", status_code=201)
