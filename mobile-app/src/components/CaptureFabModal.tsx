@@ -286,6 +286,11 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
               </button>
               {settingsOpen && (
                 <div className="mt-3 space-y-3 rounded-xl border border-white/[0.08] bg-[#18181b] p-3">
+                  {backend === 'nerfstudio' && backendOnline === false && (
+                    <p className="rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-2.5 py-2 text-[11px] leading-relaxed text-amber-200">
+                      Nerfstudio needs a reachable GPU backend. From a phone, use your computer’s LAN IP or a hosted server URL. Offline mode only loads the bundled preview.
+                    </p>
+                  )}
                   <div>
                     <p className="mb-2 text-xs font-medium text-zinc-300">Engine &amp; Server Settings</p>
                     <div className="grid grid-cols-2 gap-1">

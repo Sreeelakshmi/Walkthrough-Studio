@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BottomNav } from './components/BottomNav';
 import { BranchingVideoWalkthrough } from './components/BranchingVideoWalkthrough';
 import { CaptureFabModal } from './components/CaptureFabModal';
@@ -35,6 +35,7 @@ export const App: React.FC = () => {
   const [splatScene, setSplatScene] = useState<SplatSceneItem>(DEFAULT_SPLAT_SCENE);
   const [activeJob, setActiveJob] = useState<ReconstructionJob | null>(null);
   const [isSimulatedJob, setIsSimulatedJob] = useState<boolean>(false);
+  const simulatedTickRef = useRef<{ jobId: string; tick: number } | null>(null);
 
   const [customBranchingClip, setCustomBranchingClip] = useState<CustomVideoClip | null>(
     null
@@ -48,24 +49,39 @@ export const App: React.FC = () => {
       return;
     }
 
-    let tick = 0;
+    if (isSimulatedJob && simulatedTickRef.current?.jobId !== activeJob.job_id) {
+      simulatedTickRef.current = { jobId: activeJob.job_id, tick: 0 };
+    }
+
+    let inFlight = false;
     const interval = window.setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
+        const tick = isSimulatedJob
+          ? simulatedTickRef.current?.jobId === activeJob.job_id
+            ? simulatedTickRef.current.tick
+            : 0
+          : 0;
         const updated = await pollReconstructionJob(
           activeJob.job_id,
           isSimulatedJob,
           tick,
           activeJob.backend
         );
-        tick += 1;
+        if (isSimulatedJob && simulatedTickRef.current?.jobId === activeJob.job_id) {
+          simulatedTickRef.current.tick = tick + 1;
+        }
         setActiveJob(updated);
 
         if (updated.status === 'ready' && updated.splat_url) {
           void triggerHaptic('success');
           setSplatScene({
             id: updated.job_id,
-            title: `Reconstructed (${updated.backend})`,
-            subtitle: 'Generated 3D Gaussian Splat',
+            title: isSimulatedJob ? 'Offline preview' : `Reconstructed (${updated.backend})`,
+            subtitle: isSimulatedJob
+              ? 'Bundled demo scene; no new splat was generated.'
+              : 'Generated 3D Gaussian Splat',
             url: updated.splat_url,
             initialCameraPosition: [0, 1.6, 4.2],
             initialCameraLookAt: [0, 1.5, 0],
@@ -83,6 +99,8 @@ export const App: React.FC = () => {
         }
       } catch {
         // Keep polling on transient network hiccup
+      } finally {
+        inFlight = false;
       }
     }, 1100);
 

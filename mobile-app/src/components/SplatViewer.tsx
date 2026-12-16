@@ -640,7 +640,7 @@ try{const viewer=new GaussianSplats3D.Viewer({rootElement:document.querySelector
           ) : (
             <div className="glass-surface pointer-events-auto mt-2 rounded-xl p-3">
               <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
-                <span className="capitalize">{activeJob.backend} · {isSimulatedJob ? 'Local' : 'Server'} · {activeJob.progress}%</span>
+                <span className="capitalize">{isSimulatedJob ? 'Offline preview' : `${activeJob.backend} · Server`} · {activeJob.progress}%</span>
                 <button type="button" onClick={() => setProcessingMinimized(true)} className="rounded-md px-2 py-1 text-[10px] text-zinc-400 hover:bg-white/5 hover:text-zinc-200">Minimize</button>
               </div>
               <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#2A2A2F]">
