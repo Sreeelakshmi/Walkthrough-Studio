@@ -17,8 +17,6 @@ from fastapi.staticfiles import StaticFiles
 from .config import (
     APP_ENV,
     ARTIFACTS_DIR,
-    CORS_ALLOWED_ORIGINS,
-    CORS_ALLOWED_ORIGIN_REGEX,
     DEFAULT_FPS,
     FFMPEG_BIN,
     JOBS_DIR,
@@ -64,10 +62,9 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["capacitor://localhost", "ionic://localhost", *CORS_ALLOWED_ORIGINS],
-    allow_origin_regex=CORS_ALLOWED_ORIGIN_REGEX,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "HEAD", "OPTIONS"],
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["Accept-Ranges", "Content-Length", "Content-Range", "Content-Type"],
 )

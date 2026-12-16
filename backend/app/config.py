@@ -29,17 +29,6 @@ S3_ENDPOINT_URL = os.getenv("S3_ENDPOINT_URL", "")
 S3_REGION = os.getenv("S3_REGION", "auto")
 S3_ACCESS_KEY_ID = os.getenv("S3_ACCESS_KEY_ID", "")
 S3_SECRET_ACCESS_KEY = os.getenv("S3_SECRET_ACCESS_KEY", "")
-CORS_ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
-]
-CORS_ALLOWED_ORIGIN_REGEX = os.getenv(
-    "CORS_ALLOWED_ORIGIN_REGEX",
-    r"^(https?://localhost(?::\d+)?|capacitor://localhost|ionic://localhost)$",
-)
-
-
 def ensure_directories() -> None:
     for directory in (DATA_DIR, STORAGE_DIR, ARTIFACTS_DIR, JOBS_DIR):
         directory.mkdir(parents=True, exist_ok=True)

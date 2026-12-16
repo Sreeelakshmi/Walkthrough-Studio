@@ -105,12 +105,14 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
 ```
 For a CPU-only local preview, set `APP_ENV=development` and `WALKTHROUGH_MOCK=1` before starting the server; the API rejects mock jobs in production.
-Vite proxies `/api/*` and `/artifacts/*` to `http://127.0.0.1:8000` automatically during `npm run dev`. For native device builds pointing to a remote or LAN server, set `VITE_API_BASE_URL` to the backend URL before building.
+Vite listens on all network interfaces and proxies `/api/*`, `/media/*`, and `/artifacts/*` to `http://127.0.0.1:8000` automatically during `npm run dev`. The mobile browser uses this same-origin proxy by default. If port 8000 is occupied, start FastAPI on 8001 and set `API_PROXY_TARGET=http://127.0.0.1:8001` before starting Vite. For an HTTPS browser page, leave Backend URL blank to use the Vite proxy or enter an HTTPS tunnel URL; direct HTTP URLs are blocked as mixed content. Native Android builds may use the laptop's LAN URL (for example `http://192.168.1.100:8001`). The settings panel's **Test Connection** reports latency, GPU status, and connection failures. The URL is saved in local storage; `VITE_API_BASE_URL` can also provide a build-time default.
 
-The API persists jobs and scenes using `DATABASE_URL` (SQLite by default; `postgresql://...` uses psycopg). Media is stored under `backend/storage/` by default; set `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` to use an S3-compatible service such as Cloudflare R2. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list for hosted web clients. Uploads are limited to 250 MB by default (`MAX_UPLOAD_BYTES`).
+On Windows, if port 8000 is free, run `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"`. For a temporary HTTPS tunnel to a backend on port 8001, run `cloudflared tunnel --url http://127.0.0.1:8001` or `ngrok http 8001`; use the resulting `https://` URL in Backend URL. A public tunnel exposes this unauthenticated development API to the internet, so use it only temporarily and avoid uploading sensitive media.
+
+The API persists jobs and scenes using `DATABASE_URL` (SQLite by default; `postgresql://...` uses psycopg). Media is stored under `backend/storage/` by default; set `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` to use an S3-compatible service such as Cloudflare R2. CORS allows all origins without credentials to support LAN and Capacitor clients. Uploads are limited to 250 MB by default (`MAX_UPLOAD_BYTES`).
 
 Available endpoints include `GET /api/health`, `GET /api/jobs/{job_id}`, `POST /api/panorama/stitch` (16–48 guided keyframes), scene graph CRUD at `/api/scenes`, and byte-range-enabled media at `/api/media/{scene_id}/{filename}`. Scene media can be uploaded with `POST /api/scenes/{scene_id}/media`.
 

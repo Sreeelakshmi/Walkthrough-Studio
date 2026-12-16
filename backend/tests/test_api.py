@@ -62,8 +62,11 @@ def test_health_includes_runtime_diagnostics(client: TestClient):
     assert body["disk_free_bytes"] > 0
 
 
-@pytest.mark.parametrize("origin", ["capacitor://localhost", "https://localhost:5173"])
-def test_cors_preflight_accepts_mobile_and_localhost_origins(client: TestClient, origin: str):
+@pytest.mark.parametrize(
+    "origin",
+    ["capacitor://localhost", "https://localhost:5173", "http://192.168.1.50:5173"],
+)
+def test_cors_preflight_allows_mobile_and_lan_origins_without_credentials(client: TestClient, origin: str):
     response = client.options(
         "/api/reconstruct",
         headers={
@@ -73,7 +76,8 @@ def test_cors_preflight_accepts_mobile_and_localhost_origins(client: TestClient,
         },
     )
     assert response.status_code == 200
-    assert response.headers["access-control-allow-origin"] == origin
+    assert response.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-credentials" not in response.headers
 
 
 def test_unknown_job_returns_404(client: TestClient):

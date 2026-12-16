@@ -25,9 +25,9 @@ import {
   type CapturedMedia,
 } from '../services/nativeBridge';
 import {
-  checkBackendHealth,
   getApiBaseUrl,
   setApiBaseUrl,
+  testBackendConnection,
 } from '../services/reconstructionApi';
 
 interface CaptureFabModalProps {
@@ -63,6 +63,8 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
 
   const [apiUrl, setApiUrl] = useState<string>(() => getApiBaseUrl());
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
+  const [connectionDetails, setConnectionDetails] = useState('');
+  const [testingConnection, setTestingConnection] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
   const [guidedOpen, setGuidedOpen] = useState(false);
@@ -71,16 +73,38 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
     if (!isOpen) return;
     setTargetTab(activeTab);
     setSettingsOpen(false);
-    void checkBackendHealth(getApiBaseUrl()).then(setBackendOnline);
+    setTestingConnection(true);
+    void testBackendConnection(getApiBaseUrl()).then((result) => {
+      setBackendOnline(result.ok);
+      setConnectionDetails(
+        result.ok
+          ? `Connected · ${result.latencyMs} ms · GPU ${result.cudaAvailable ? 'available' : 'unavailable'}${result.cudaError ? ` (${result.cudaError})` : ''}`
+          : `Connection failed · ${result.latencyMs} ms · ${result.error}`
+      );
+    }).finally(() => setTestingConnection(false));
   }, [isOpen, activeTab]);
 
   if (!isOpen) return null;
 
-  const handleSaveApiUrl = async (nextUrl: string) => {
+  const handleSaveApiUrl = (nextUrl: string) => {
     setApiUrl(nextUrl);
     setApiBaseUrl(nextUrl);
-    const ok = await checkBackendHealth(nextUrl.trim().replace(/\/$/, ''));
-    setBackendOnline(ok);
+    setBackendOnline(null);
+    setConnectionDetails('');
+  };
+
+  const handleTestConnection = async () => {
+    setTestingConnection(true);
+    setConnectionDetails('');
+    setApiBaseUrl(apiUrl);
+    const result = await testBackendConnection(apiUrl.trim().replace(/\/$/, ''));
+    setBackendOnline(result.ok);
+    setConnectionDetails(
+      result.ok
+        ? `Connected · ${result.latencyMs} ms · GPU ${result.cudaAvailable ? 'available' : 'unavailable'}${result.cudaError ? ` (${result.cudaError})` : ''}`
+        : `Connection failed · ${result.latencyMs} ms · ${result.error}`
+    );
+    setTestingConnection(false);
   };
 
   const handleTagGps = async () => {
@@ -321,19 +345,34 @@ export const CaptureFabModal: React.FC<CaptureFabModalProps> = ({
                       ))}
                     </div>
                   </div>
-                  <label className="block text-xs text-zinc-400">
-                    Backend URL
-                    <span className="mt-1.5 flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#111113] px-2.5">
-                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${backendOnline === true ? 'bg-emerald-400' : backendOnline === false ? 'bg-amber-400' : 'bg-zinc-500'}`} />
-                      <input
-                        type="url"
-                        value={apiUrl}
-                        onChange={(event) => void handleSaveApiUrl(event.target.value)}
-                        placeholder="http://127.0.0.1:8000"
-                        className="min-w-0 flex-1 bg-transparent py-2 font-mono text-xs text-zinc-200 outline-none placeholder:text-zinc-600"
-                      />
-                    </span>
-                  </label>
+                  <div className="flex items-end gap-2">
+                    <label className="block min-w-0 flex-1 text-xs text-zinc-400">
+                      Backend URL
+                      <span className="mt-1.5 flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#111113] px-2.5">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${backendOnline === true ? 'bg-emerald-400' : backendOnline === false ? 'bg-amber-400' : 'bg-zinc-500'}`} />
+                        <input
+                          type="url"
+                          value={apiUrl}
+                          onChange={(event) => handleSaveApiUrl(event.target.value)}
+                          placeholder={isNativePlatform() ? 'http://192.168.1.100:8001' : 'Blank = Vite proxy'}
+                          className="min-w-0 flex-1 bg-transparent py-2 font-mono text-xs text-zinc-200 outline-none placeholder:text-zinc-600"
+                        />
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleTestConnection()}
+                      disabled={testingConnection}
+                      className="shrink-0 rounded-lg bg-zinc-700 px-3 py-2 text-xs font-medium text-zinc-100 transition hover:bg-zinc-600 disabled:cursor-wait disabled:opacity-60"
+                    >
+                      {testingConnection ? 'Testing…' : 'Test Connection'}
+                    </button>
+                  </div>
+                  {connectionDetails && (
+                    <p role="status" aria-live="polite" className={`break-words text-[11px] leading-relaxed ${backendOnline ? 'text-emerald-300' : 'text-amber-200'}`}>
+                      {connectionDetails}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

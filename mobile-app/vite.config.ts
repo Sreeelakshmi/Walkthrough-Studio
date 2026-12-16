@@ -9,17 +9,26 @@ export default defineConfig({
     dedupe: ['three'],
   },
   server: {
-    host: true,
+    host: '0.0.0.0',
     https: {},
     port: 5173,
     proxy: {
       '/api': {
         target: process.env.API_PROXY_TARGET || 'http://127.0.0.1:8000',
         changeOrigin: true,
+        secure: false,
+        timeout: 600000,
+        proxyTimeout: 600000,
+      },
+      '/media': {
+        target: process.env.API_PROXY_TARGET || 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        secure: false,
       },
       '/artifacts': {
         target: process.env.API_PROXY_TARGET || 'http://127.0.0.1:8000',
         changeOrigin: true,
+        secure: false,
       },
     },
   },

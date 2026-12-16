@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type { GeoCoordinates, ReconstructionBackend, ReconstructionJob, ReconstructionQuality } from '../types/walkthrough';
 
 const STORAGE_KEY = 'walkthrough_api_base_url';
@@ -25,15 +26,79 @@ export function setApiBaseUrl(url: string): void {
   }
 }
 
-export async function checkBackendHealth(baseUrl = getApiBaseUrl()): Promise<boolean> {
+export type BackendConnectionResult =
+  | { ok: true; latencyMs: number; cudaAvailable: boolean; cudaError: string | null }
+  | { ok: false; latencyMs: number; error: string };
+
+export async function testBackendConnection(
+  baseUrl = getApiBaseUrl()
+): Promise<BackendConnectionResult> {
+  const startedAt = Date.now();
+  const cleanedBaseUrl = baseUrl.trim().replace(/\/+$/, '');
+  const failed = (error: string, cause?: unknown): BackendConnectionResult => {
+    console.error('[Backend connection test] failed', { error, cause });
+    return { ok: false, latencyMs: Date.now() - startedAt, error };
+  };
+
+  if (cleanedBaseUrl) {
+    let target: URL;
+    try {
+      target = new URL(cleanedBaseUrl);
+    } catch (error) {
+      return failed('Invalid Backend URL. Include http:// or https://, or leave it blank to use the current origin.', error);
+    }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+      return failed(`Unsupported Backend URL scheme: ${target.protocol}`);
+    }
+    if (
+      window.location.protocol === 'https:' &&
+      !Capacitor.isNativePlatform() &&
+      target.protocol === 'http:'
+    ) {
+      return failed('Mixed Content blocked: an HTTPS browser page cannot call an HTTP backend. Leave the URL blank to use the Vite proxy, or enter an HTTPS tunnel URL.');
+    }
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 10000);
   try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 3000);
-    const res = await fetch(`${baseUrl}/api/health`, { signal: controller.signal });
+    const res = await fetch(`${cleanedBaseUrl}/api/health`, { signal: controller.signal });
+    if (!res.ok) {
+      return failed(`HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
+    }
+
+    let health: { cuda_available?: unknown; cuda_error?: unknown };
+    try {
+      health = (await res.json()) as typeof health;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return failed(`Invalid health response: ${message}`, error);
+    }
+    if (typeof health.cuda_available !== 'boolean') {
+      return failed('Health response is missing cuda_available.');
+    }
+
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      cudaAvailable: health.cuda_available,
+      cudaError: typeof health.cuda_error === 'string' ? health.cuda_error : null,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (timedOut || (error instanceof Error && error.name === 'AbortError')) {
+      return failed('Timeout: no health response within 10 seconds.', error);
+    }
+    if (error instanceof TypeError) {
+      return failed(`Network/CORS failure: ${message}. The browser may hide whether the cause is a refused connection, firewall, or CORS policy.`, error);
+    }
+    return failed(message, error);
+  } finally {
     window.clearTimeout(timer);
-    return res.ok;
-  } catch {
-    return false;
   }
 }
 
@@ -69,7 +134,7 @@ export async function stitchPanoramaKeyframes(
   }
 
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 120000);
+  const timer = window.setTimeout(() => controller.abort(), 600000);
   try {
     const apiBase = getApiBaseUrl();
     const response = await fetch(`${apiBase}/api/panorama/stitch`, {
@@ -127,14 +192,17 @@ export async function submitReconstructionJob(
 
   try {
     const controller = new AbortController();
-    // Allow up to 2 minutes for real mobile video uploads over Wi-Fi
-    const timer = window.setTimeout(() => controller.abort(), 120000);
-    const res = await fetch(`${apiBase}/api/reconstruct`, {
-      method: 'POST',
-      body: formData,
-      signal: controller.signal,
-    });
-    window.clearTimeout(timer);
+    const timer = window.setTimeout(() => controller.abort(), 600000);
+    let res: Response;
+    try {
+      res = await fetch(`${apiBase}/api/reconstruct`, {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timer);
+    }
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
