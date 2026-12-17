@@ -1,36 +1,423 @@
-# Walkthrough Mobile
+# Walkthrough Studio
 
-Cross-platform mobile application (**Android & iOS**) for capturing, reconstructing, and exploring spatial walkthroughs across three interactive modes, built with **React + TypeScript + Vite + Tailwind CSS + Capacitor 9** and a **Python FastAPI** 3D reconstruction backend.
+Cross-platform spatial walkthrough application (**Android, iOS, and Web**) for capturing, reconstructing, and exploring interactive spaces across three modes:
+
+1. **3D Gaussian Splatting (`3D Splat`)** — Reconstruct real environments from video or guided keyframes into compressed `.spz` scenes and walk through them in WebGL.
+2. **Branching Video Walkthrough (`Branching`)** — Navigate linked first-person clips with press-and-hold forward/step-back controls, intersection choices, and a live 2D SVG floorplan / GPS minimap.
+3. **Interactive 360° Tour (`360° Tour`)** — Explore equirectangular 360° videos and stitched guided panoramas with gyroscope tilt, timeline scrubbing, and timestamp-synced hotspots.
+
+Built with **React 19 + TypeScript + Vite + Tailwind CSS v4 + Capacitor 9** on the client, a lightweight **Python FastAPI** control plane, and an optional **Modal Serverless GPU** worker (`COLMAP` + **Nerfstudio `splatfacto` / Apache-2.0 `gsplat`** + **SPZ v2**).
 
 ---
 
-## Features & Walkthrough Modes
+## Table of Contents
 
-### 1. 3D Scene Reconstruction (`SplatViewer.tsx`)
-- **Mobile Gaussian Splatting Viewer** powered by `@mkkellogg/gaussian-splats-3d` with mobile performance tuning (`Eco` / `HD` toggle capping device pixel ratio, `halfPrecisionCovariancesOnGPU`, `sphericalHarmonicsDegree: 0`, and `sharedMemoryForWorkers: false` for Capacitor WebView compatibility).
-- **Touch & Motion Controls:** Virtual bottom-left thumbstick for walking forward/backward and strafing, touch drag-to-look, pinch-to-zoom, optional Gyroscope look (`DeviceOrientationEvent`), and a **Reset** camera button.
-- **Instant Demo Mode:** Preloads `/demo/courtyard.splat` immediately on launch.
-- **Video → 3D Pipeline:** Upload a video or Guided Capture keyframes to `POST /api/reconstruct`; jobs persist in SQLite/PostgreSQL and report filtering, camera alignment, splat training, compression, and ready/failure stages.
-- **Focus Capture:** Guided 3D Splat Room records up to 60 blur-gated 1080p keyframes while walking the perimeter; 30 frames unlock reconstruction.
+- [How It Works — Architecture & Flowcharts](#how-it-works--architecture--flowcharts)
+  - [1. System Architecture Graph](#1-system-architecture-graph)
+  - [2. 3D Reconstruction Pipeline (Modal vs Local vs Mock)](#2-3d-reconstruction-pipeline-modal-vs-local-vs-mock)
+  - [3. Async Modal Dispatch, Callbacks & Stale-Job Recovery](#3-async-modal-dispatch-callbacks--stale-job-recovery)
+  - [4. Reconstruction Job Lifecycle State Graph](#4-reconstruction-job-lifecycle-state-graph)
+  - [5. Guided Capture & 360° Panorama Stitching](#5-guided-capture--360-panorama-stitching)
+- [Walkthrough Modes & Core Capabilities](#walkthrough-modes--core-capabilities)
+- [What You Need Before Running](#what-you-need-before-running)
+- [Step-by-Step Setup & How to Run](#step-by-step-setup--how-to-run)
+  - [Mode A — Mobile Web Preview (Offline Demo)](#mode-a--mobile-web-preview-offline-demo)
+  - [Mode B — FastAPI Mock Backend (CPU-Only Testing)](#mode-b--fastapi-mock-backend-cpu-only-testing)
+  - [Mode C — Serverless Cloud GPU Mode (Modal + Cloudflare R2)](#mode-c--serverless-cloud-gpu-mode-modal--cloudflare-r2)
+  - [Mode D — Local CUDA GPU Mode (Nerfstudio + COLMAP)](#mode-d--local-cuda-gpu-mode-nerfstudio--colmap)
+  - [Running Tests](#running-tests)
+  - [Building for Android & iOS (Capacitor 9)](#building-for-android--ios-capacitor-9)
+- [Backend API Reference](#backend-api-reference)
+- [Environment Variables](#environment-variables)
+- [Project Structure](#project-structure)
 
-### 2. Interactive / Branching Video Walkthrough (`BranchingVideoWalkthrough.tsx`)
-- **Full-Screen Video Player** (`playsInline`, mute toggle) with touch drag-to-pan, pinch-to-zoom, and optional gyroscope tilt look.
-- **Collapsible Minimap:** Switch between a **2D SVG Floorplan** and **GPS Path** view with a live dot synced to `video.currentTime` and clickable nodes.
-- **Thumb Navigation & Haptics:** Press-and-hold **Hold: Walk Fwd** / **Hold: Step Back** controls, subtle `@capacitor/haptics` pulses at intersection timestamps defined in `src/data/branchingGraph.json`, and large thumb-friendly directional pills for seamless clip switching.
+---
 
-### 3. True 360° Video Walkthrough (`Video360Viewer.tsx`)
-- **Photo Sphere Viewer 5** (`@photo-sphere-viewer/core`) configured with:
-  - `@photo-sphere-viewer/equirectangular-video-adapter` + `@photo-sphere-viewer/video-plugin` for clips, and the core equirectangular adapter for still panoramas
-  - `@photo-sphere-viewer/gyroscope-plugin` (with iOS motion permission prompt)
-  - `@photo-sphere-viewer/markers-plugin` for timestamp-synced info cards and scene-jump arrows defined in `src/data/scenes360.json`
-- **Mobile Overlay:** Play/pause, timeline scrubber, gyroscope toggle, mute toggle, and a horizontal swipeable scene selector.
-- **Guided Panorama Capture:** Three relative-orientation sweep rings, 16 stable keyframes per ring, and `POST /api/panorama/stitch` to persist and display a stitched equirectangular still.
+## How It Works — Architecture & Flowcharts
 
-### Native Capacitor 9 Plugins (`src/services/nativeBridge.ts`)
-- `@capacitor/camera` (`recordVideo` & `chooseFromGallery` with browser file-input fallback)
-- `@capacitor/geolocation` (tags imported/recorded clips with GPS coordinates)
-- `@capacitor/filesystem` (caches `.splat` and `.mp4` assets under `Directory.Cache` for offline playback)
-- `@capacitor/haptics` (tactile feedback on tab switches, thumbstick grip, and intersections)
+### 1. System Architecture Graph
+
+The mobile/web app never holds cloud GPU tokens or storage secrets. FastAPI acts as a thin control plane that persists job and scene metadata, generates short-lived presigned URLs for Cloudflare R2 / S3, dispatches heavy CUDA workloads to Modal (or local/mock workers), and streams media with HTTP byte-range support (`206 Partial Content`).
+
+```mermaid
+flowchart LR
+    subgraph Client["Mobile & Web Client (React + Capacitor 9)"]
+        UI["SplatViewer / BranchingVideoWalkthrough / Video360Viewer"]
+        Capture["GuidedCapture & Upload Modal"]
+        Offline["Local Cache (Capacitor Filesystem / Web Cache)"]
+    end
+
+    subgraph API["FastAPI Control Plane (backend/app/main.py)"]
+        Endpoints["REST Endpoints (/api/reconstruct, /api/jobs, /api/scenes, /api/panorama/stitch)"]
+        Callback["Internal Callback (/api/internal/jobs/job_id/callback)"]
+        Media["Byte-Range Media Streamer (/api/media/scene_id/filename)"]
+        DB[("SQLite or PostgreSQL (jobs & scenes)")]
+        Manager["JobManager (Dispatch & Stale-Job Guard)"]
+    end
+
+    subgraph Cloud["Cloud Storage & Serverless GPU"]
+        R2[("Cloudflare R2 / S3 Bucket")]
+        ModalGPU["Modal Serverless GPU (walkthrough-studio-gpu: L4 / A10G / T4)"]
+    end
+
+    Capture -->|"Multipart video or 3-60 keyframes"| Endpoints
+    UI -->|"Poll every 1.1s (GET /api/jobs/job_id)"| Endpoints
+    UI -->|"Range GET (bytes=...)"| Media
+    UI -->|"Direct fetch when S3_PUBLIC_URL set"| R2
+    UI --> Offline
+
+    Endpoints --> Manager
+    Manager --> DB
+    Manager -->|"1. Upload input & presign URLs"| R2
+    Manager -->|"2. Async .spawn() & save call_id"| ModalGPU
+    ModalGPU -->|"3. Presigned GET input"| R2
+    ModalGPU -->|"4. Authenticated Bearer POST stages"| Callback
+    ModalGPU -->|"5. Direct upload .spz / .ksplat / .ply"| R2
+    Callback --> DB
+    Media -->|"Stream bytes from local disk or R2"| R2
+```
+
+---
+
+### 2. 3D Reconstruction Pipeline (Modal vs Local vs Mock)
+
+`POST /api/reconstruct` routes through the server-side `RECONSTRUCTION_BACKEND` switch (`modal` | `local` | `mock`). Heavy reconstruction runs on a commercial-safe stack (**COLMAP** + **Nerfstudio `splatfacto`** + **Apache-2.0 `gsplat`** + **SPZ v2** compression; the non-commercial Inria 3DGS codebase is never installed).
+
+```mermaid
+flowchart TD
+    Upload["POST /api/reconstruct (video .mp4/.mov or 3-60 keyframes)"] --> Validate["Validate extensions, frame count, and MAX_UPLOAD_BYTES (250 MB)"]
+    Validate --> Switch{"RECONSTRUCTION_BACKEND?"}
+
+    Switch -->|"mock (dev/test only)"| Mock["MockSplatWorker: write procedural scene.splat (32B/splat)"]
+    Mock --> SaveLocal["Save artifact to storage & upsert SceneRow"]
+
+    Switch -->|"local"| LocalGPU["NerfstudioWorker on local CUDA GPU"]
+    LocalGPU --> SaveLocal
+
+    Switch -->|"modal"| Presign["Zip keyframes (if any), upload to R2/S3, create presigned GET/PUT URLs"]
+    Presign --> Spawn["modal.Function.from_name('walkthrough-studio-gpu', 'reconstruct_splat').spawn(...)"]
+    Spawn --> FastReply["Immediate 202 Accepted ({ job_id, call_id, status: 'queued' })"]
+
+    subgraph GPU["GPU Pipeline (Modal L4/A10G/T4 or Local GPU)"]
+        InputType{"Input type?"}
+        InputType -->|"video"| Ffmpeg["FFmpeg: extract 2 FPS capped at 1080p"]
+        InputType -->|"keyframes"| Unzip["Unzip keyframe images (Zip-Slip checked)"]
+        Ffmpeg --> Blur["OpenCV Laplacian variance filter (>= 100.0, fallback >= 12.0, cap 60 frames, max 1920px)"]
+        Unzip --> Blur
+        Blur --> Colmap["COLMAP via ns-process-data (--matching-method sequential)"]
+        Colmap --> Train["Nerfstudio splatfacto / gsplat (fast: 7,000 | balanced: 12,000 | high: 20,000 iters)"]
+        Train --> ExportPly["ns-export gaussian-splat -> binary .ply"]
+        ExportPly --> Compress{"Compress to SPZ v2?"}
+        Compress -->|"spz-convert / spz v2 / NumPy SPZ v2"| SpzOut["scene.spz (gzipped v2 for @mkkellogg/gaussian-splats-3d)"]
+        Compress -->|"Fallback if converter fails"| FallbackOut["scene.ksplat (splat-transform) or scene.ply"]
+    end
+
+    Spawn -.->|"Runs asynchronously in container (timeout 900s, min_containers=0)"| InputType
+    LocalGPU -.-> InputType
+    SpzOut --> UploadR2["Direct upload to Cloudflare R2 / S3"]
+    FallbackOut --> UploadR2
+    UploadR2 --> Ready["Callback status='ready' + output_url + frame_count + splat_count"]
+```
+
+---
+
+### 3. Async Modal Dispatch, Callbacks & Stale-Job Recovery
+
+Because `POST /api/reconstruct` responds in under a second (`202 Accepted`), the mobile app polls `GET /api/jobs/{job_id}` every `1.1s` without holding open long HTTP connections. If a callback is delayed or a container crashes/times out, `GET /api/jobs/{job_id}` triggers a non-blocking `modal.FunctionCall.from_id(call_id).get(timeout=0)` check once `updated_at` exceeds `MODAL_STALE_CHECK_SECONDS` (`120s` default).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Mobile / Web App
+    participant API as FastAPI Server
+    participant DB as SQLite / PostgreSQL
+    participant R2 as Cloudflare R2 / S3
+    participant Modal as Modal GPU Worker
+
+    App->>API: POST /api/reconstruct (media + quality + gps)
+    API->>DB: Insert JobRow (status='queued', backend='modal')
+    API->>R2: Upload uploads/{job_id}/keyframes.zip or source.mp4
+    API->>Modal: reconstruct_splat.spawn(input_url, output_upload_url, callback_url)
+    Modal-->>API: FunctionCall (call_id)
+    API->>DB: Store call_id on JobRow
+    API-->>App: 202 Accepted (job_id, call_id, status='queued')
+
+    loop Every 1.1s until ready or failed
+        App->>API: GET /api/jobs/{job_id}
+        API->>DB: Fetch JobRow
+        alt updated_age >= MODAL_STALE_CHECK_SECONDS and non-terminal
+            API->>Modal: FunctionCall.from_id(call_id).get(timeout=0)
+            alt Crashed / FunctionTimeoutError / OutputExpiredError
+                API->>DB: Mark status='failed' + error_log
+                API->>R2: Delete uploads/{job_id}/
+            else Completed while callback was lost
+                API->>DB: Recover status='ready' + upsert SceneRow
+                API->>R2: Delete uploads/{job_id}/
+            else Still running (TimeoutError)
+                API-->>App: Return current progress
+            end
+        else Normal polling
+            API-->>App: Return JobRow JSON
+        end
+    end
+
+    par Modal GPU Execution (max 900s)
+        Modal->>R2: GET input_url (presigned download)
+        Modal->>API: POST /api/internal/jobs/{job_id}/callback (Bearer $CALLBACK_SECRET)
+        Note over API: Verify constant-time hmac.compare_digest and update DB
+        Modal->>R2: PUT scene.spz directly to R2 / S3
+        Modal->>API: POST callback (status='ready', output_url, frame_count, splat_count)
+        API->>DB: Update JobRow + upsert SceneRow
+        API->>R2: Cleanup temporary uploads/{job_id}/
+    end
+
+    App->>API: GET /api/media/{job_id}/scene.spz (or direct R2 S3_PUBLIC_URL)
+```
+
+---
+
+### 4. Reconstruction Job Lifecycle State Graph
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: POST /api/reconstruct
+    queued --> filtering_frames: Worker starts input extraction / blur check
+    filtering_frames --> aligning_cameras: >= 3 sharp frames retained
+    aligning_cameras --> training_splats: COLMAP produces transforms.json
+    training_splats --> compressing: splatfacto checkpoint saved (config.yml)
+    compressing --> ready: .spz/.ksplat/.ply uploaded & SceneRow persisted
+
+    queued --> failed: Dispatch error or server crash before spawn
+    filtering_frames --> failed: < 3 sharp frames or ffmpeg/zip error
+    aligning_cameras --> failed: COLMAP alignment failure
+    training_splats --> failed: CUDA/training error or 900s timeout
+    compressing --> failed: Export/upload error or stale FunctionCall lost
+
+    ready --> [*]
+    failed --> [*]
+```
+
+---
+
+### 5. Guided Capture & 360° Panorama Stitching
+
+The in-app `GuidedCapture` module uses live `RelativeOrientationSensor` quaternion tracking (smoothed with a One-Euro filter) to gate frames by angular stability and motion blur before sending them to FastAPI:
+
+```mermaid
+flowchart LR
+    subgraph SplatCapture["Guided 3D Splat Perimeter Mode"]
+        Cam1["Live 1080p Camera + Stability Ring"] --> Gate1["One-Euro Angular Velocity & Blur Gate (700ms interval)"]
+        Gate1 --> Frames1["Collect 30-60 sharp keyframes"]
+        Frames1 --> PostReconstruct["POST /api/reconstruct"]
+    end
+
+    subgraph PanoCapture["Guided 360° Panorama Mode"]
+        Cam2["3 Elevation Rings x 16 Yaw Slices"] --> Gate2["Pitch (+/-12 deg) + Angular Stability Gate"]
+        Gate2 --> Frames2["Collect 16-48 keyframes + angles JSON"]
+        Frames2 --> PostStitch["POST /api/panorama/stitch"]
+        PostStitch --> OpenCV["cv2.Stitcher_create(PANORAMA) -> 2048x1024 equirectangular JPEG"]
+        OpenCV --> Scene360["Save SceneRow & view in Photo Sphere Viewer 5"]
+    end
+```
+
+---
+
+## Walkthrough Modes & Core Capabilities
+
+| Mode | Frontend Component | Key Libraries & Features |
+| :--- | :--- | :--- |
+| **3D Splat** | [SplatViewer.tsx](mobile-app/src/components/SplatViewer.tsx) | `@mkkellogg/gaussian-splats-3d` (`0.4.7`), Eco/HD quality toggle (`sharedMemoryForWorkers: false` for Capacitor WebView), virtual walk/strafe thumbstick, touch drag/pinch, gyroscope look, Eye Level / Orbit / Overview presets, `.spz`/`.ksplat`/`.ply`/`.splat` download, and standalone self-contained HTML viewer export (`walkthrough-3d.html`). |
+| **Branching** | [BranchingVideoWalkthrough.tsx](mobile-app/src/components/BranchingVideoWalkthrough.tsx) | Multi-node clip graph (`src/data/branchingGraph.json`), hold-to-walk-forward / step-back controls, `@capacitor/haptics` pulses at intersections, directional turn pills, and collapsible 2D SVG floorplan + GPS track minimap synced to `video.currentTime`. |
+| **360° Tour** | [Video360Viewer.tsx](mobile-app/src/components/Video360Viewer.tsx) | `@photo-sphere-viewer/core` (`5.x`) with `EquirectangularVideoAdapter`, `EquirectangularAdapter` (for stitched panoramas), `GyroscopePlugin` (with iOS motion permission prompt), and `MarkersPlugin` for time-windowed info cards and scene-jump arrows (`src/data/scenes360.json`). |
+| **Native Bridge** | [nativeBridge.ts](mobile-app/src/services/nativeBridge.ts) | `@capacitor/camera`, `@capacitor/geolocation`, `@capacitor/filesystem` (offline `Directory.Cache`), and `@capacitor/haptics` with automatic browser fallbacks. |
+
+### Quality Presets
+
+| Quality | `splatfacto` Iterations | Intended Use |
+| :--- | :--- | :--- |
+| `fast` | `7,000` | Quick previews and rapid mobile captures (default) |
+| `balanced` | `12,000` | Higher detail without full high-iteration runtime |
+| `high` | `20,000` | Maximum Gaussian density and visual fidelity |
+
+> **SPZ v2 Compatibility Note:** `@mkkellogg/gaussian-splats-3d@0.4.7` decodes gzipped **SPZ v1/v2** payloads. [modal_worker.py](backend/modal_worker.py) checks native `spz` output for v1/v2 compatibility and includes a built-in vectorized NumPy SPZ v2 compressor (`convert_ply_to_spz_v2`) plus automatic fallback to `.ksplat` or `.ply` so reconstructed scenes always render in the mobile viewer.
+
+---
+
+## What You Need Before Running
+
+| Component | Minimum Requirement | When Needed |
+| :--- | :--- | :--- |
+| **Node.js** | `Node.js 20+` and `npm` | Always (to run or build `mobile-app/`) |
+| **Python** | `Python 3.11+` | When running `backend/` |
+| **FFmpeg** | `ffmpeg` binary on `PATH` | Only for local video uploads (`keyframes` skip `ffmpeg`) |
+| **Modal + R2 + Tunnel** | Modal account, Cloudflare R2 / S3 bucket, public HTTPS URL (e.g., `cloudflared`) | Only for `RECONSTRUCTION_BACKEND=modal` |
+| **Local CUDA Stack** | NVIDIA GPU + CUDA Toolkit + MSVC/GCC, CUDA PyTorch, `colmap`, `nerfstudio`, `gsplat`, `spz-convert` | Only for `RECONSTRUCTION_BACKEND=local` |
+
+---
+
+## Step-by-Step Setup & How to Run
+
+### Mode A — Mobile Web Preview (Offline Demo)
+
+All three walkthrough tabs work immediately with bundled sample assets in `mobile-app/public/demo/` without starting the Python backend:
+
+```bash
+cd mobile-app
+npm install
+npm run dev
+```
+
+Open the printed HTTPS Vite URL (for example `https://localhost:5173`) and accept the self-signed local development certificate prompt (HTTPS is enabled in [vite.config.ts](mobile-app/vite.config.ts) so camera, orientation, and motion sensors work in browsers).
+
+---
+
+### Mode B — FastAPI Mock Backend (CPU-Only Testing)
+
+Tests full upload, blur filtering, SQLite/PostgreSQL job persistence, `/api/scenes` CRUD, byte-range streaming (`/api/media/...`), and OpenCV panorama stitching without needing a GPU:
+
+**macOS / Linux:**
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+APP_ENV=development WALKTHROUGH_MOCK=1 RECONSTRUCTION_BACKEND=mock \
+  uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+**Windows (PowerShell):**
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+
+$env:APP_ENV="development"
+$env:WALKTHROUGH_MOCK="1"
+$env:RECONSTRUCTION_BACKEND="mock"
+.\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
+```
+
+In `mobile-app/` (`npm run dev`), Vite automatically proxies `/api/*`, `/media/*`, and `/artifacts/*` to `http://127.0.0.1:8000` (override with `API_PROXY_TARGET=http://127.0.0.1:8001` if port `8000` is in use). In the app's **Import Media → Engine & Server Settings**, select **Mock** and click **Test Connection**.
+
+---
+
+### Mode C — Serverless Cloud GPU Mode (Modal + Cloudflare R2)
+
+Offloads COLMAP + `splatfacto`/`gsplat` + `.spz` compression to an on-demand Modal GPU container (`L4` default, switchable to `A10G` or `T4`) that scales to zero (`min_containers=0`, `scaledown_window=60`, `timeout=900`). See [backend/README_MODAL.md](backend/README_MODAL.md) for the full deployment walkthrough.
+
+1. **Authenticate Modal & create `walkthrough-secrets`:**
+   ```bash
+   cd backend
+   pip install -r requirements.txt
+   modal token new
+
+   modal secret create walkthrough-secrets \
+     CALLBACK_SECRET="replace-with-strong-random-secret" \
+     S3_BUCKET="your-r2-bucket" \
+     S3_ENDPOINT_URL="https://<account-id>.r2.cloudflarestorage.com" \
+     S3_REGION="auto" \
+     S3_ACCESS_KEY_ID="your-r2-access-key-id" \
+     S3_SECRET_ACCESS_KEY="your-r2-secret-access-key"
+   ```
+2. **Deploy and smoke-test the GPU container** (verifies CUDA + `gsplat` import without running training):
+   ```bash
+   modal deploy modal_worker.py
+   modal run modal_worker.py::smoke_test
+   ```
+3. **Expose a public HTTPS callback URL** (required so Modal's cloud container can `POST` progress back to FastAPI; in production use your API domain, or locally run a Cloudflare Tunnel):
+   ```bash
+   cloudflared tunnel --url http://127.0.0.1:8000
+   ```
+4. **Configure [backend/.env.example](backend/.env.example) → `backend/.env` and start FastAPI:**
+   ```bash
+   cp .env.example .env
+   # Set RECONSTRUCTION_BACKEND=modal, CALLBACK_BASE_URL, CALLBACK_SECRET, and S3_* values
+   uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
+   ```
+5. **Verify via `GET /api/health`:** Confirm `"reconstruction_backend": "modal"`, `"modal_configured": true`, and `"storage_backend": "s3"`.
+
+---
+
+### Mode D — Local CUDA GPU Mode (Nerfstudio + COLMAP)
+
+If you are running on a local Linux/WSL2 or CUDA-configured workstation with **PyTorch CUDA**, **COLMAP**, **Nerfstudio (`ns-process-data`, `ns-train`, `ns-export`)**, **`gsplat`**, **`ffmpeg`**, and **`spz-convert`** on `PATH`:
+
+```bash
+cd backend
+RECONSTRUCTION_BACKEND=local \
+  uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
+```
+
+---
+
+### Running Tests
+
+```bash
+cd backend
+# macOS / Linux:
+.venv/bin/python -m pytest -v
+
+# Windows (PowerShell):
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+Covers API diagnostics, CORS, keyframe/video validation, OpenCV blur filtering, byte-range streaming, panorama stitching, Modal dispatch, authenticated callbacks, stale-job recovery, and SPZ v2 binary compression (`21` tests).
+
+---
+
+### Building for Android & iOS (Capacitor 9)
+
+```bash
+cd mobile-app
+npm install
+npm run build
+npx cap sync
+
+# Optional: regenerate native launcher icons & splash screens
+npm run generate:icons
+
+# Open native IDEs
+npx cap open android
+npx cap open ios
+```
+
+For physical mobile devices on the same LAN, open **Import Media → Engine & Server Settings** and enter your backend's HTTPS tunnel URL (for browser/PWA) or LAN/HTTPS URL (for native Capacitor builds).
+
+---
+
+## Backend API Reference
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Reports `reconstruction_backend`, `modal_configured`, `ffmpeg_available`, `storage_backend`, `storage_status`, `cuda_available`, `disk_free_bytes`, and `mock_enabled`. |
+| `POST` | `/api/reconstruct` | Accepts multipart `video` (`.mp4`/`.mov`) or `keyframes` (`3–60` images), `backend`, `fps` (`1` or `2`), `quality`, and optional `lat`/`lng`. Returns `202` immediately with `job_id`, `call_id`, and `status: "queued"`. |
+| `GET` | `/api/jobs/{job_id}` | Polled by the frontend; performs non-blocking stale-job safety checks on Modal `FunctionCall.from_id(call_id)` if callbacks stop arriving. |
+| `GET` | `/api/jobs` | Lists up to 200 most recent reconstruction jobs. |
+| `POST` | `/api/internal/jobs/{job_id}/callback` | Internal authenticated webhook (`Authorization: Bearer $CALLBACK_SECRET`) used by Modal to report stage updates, `output_url`, `frame_count`, `splat_count`, and errors. |
+| `GET` / `POST` / `DELETE` | `/api/scenes` & `/api/scenes/{scene_id}` | Persistent CRUD for `splat`, `branching`, and `panorama` scene graphs. |
+| `POST` | `/api/panorama/stitch` | Accepts `16–48` guided keyframes (+ optional `keyframe_angles`), stitches an equirectangular `2048×1024` JPEG via OpenCV, and creates a `panorama` scene. |
+| `POST` | `/api/scenes/{scene_id}/media` | Uploads scene media (`.mp4`, `.mov`, `.webm`, images, `.spz`, `.ksplat`, `.splat`, `.ply`) to storage. |
+| `GET` | `/api/media/{scene_id}/{filename}` | Byte-range (`Accept-Ranges: bytes`, `206 Partial Content`) streaming backed by local storage or Cloudflare R2 / S3. |
+
+---
+
+## Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `RECONSTRUCTION_BACKEND` | `local` | Worker dispatch target: `modal`, `local`, or `mock`. |
+| `MODAL_GPU_TYPE` | `L4` | Modal GPU tier used by `backend/modal_worker.py` at deploy time (`L4`, `A10G`, `T4`). |
+| `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` | `""` | Modal API credentials (or use `~/.modal.toml` via `modal token new`). Server-only. |
+| `CALLBACK_BASE_URL` | `""` | Public HTTPS origin of the FastAPI server so Modal can deliver callbacks. |
+| `CALLBACK_SECRET` | `""` | Shared Bearer secret checked with `hmac.compare_digest` on callbacks (also set in Modal secret `walkthrough-secrets`). |
+| `MODAL_STALE_CHECK_SECONDS` | `120` | Seconds without a callback before `GET /api/jobs/{job_id}` checks Modal `FunctionCall.from_id`. |
+| `MODAL_JOB_MAX_AGE_SECONDS` | `1200` | Maximum job age before a stalled Modal job is failed. |
+| `S3_BUCKET` / `S3_ENDPOINT_URL` / `S3_REGION` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | `""` (`auto`) | S3-compatible / Cloudflare R2 credentials (required for `modal` mode). |
+| `S3_PUBLIC_URL` | `""` | Optional public CDN/bucket base URL for `.spz` output (defaults to FastAPI `/api/media/{job_id}/...` range proxy). |
+| `DATABASE_URL` | `sqlite:///.../walkthrough.sqlite3` | SQLite path or `postgresql://...` (`psycopg`). |
+| `MAX_UPLOAD_BYTES` | `262144000` (`250 MB`) | Maximum multipart upload size. |
+| `APP_ENV` / `WALKTHROUGH_MOCK` | `production` / `false` | Mock worker is rejected unless `APP_ENV` is `development` or `test` with `WALKTHROUGH_MOCK=1` (or `RECONSTRUCTION_BACKEND=mock`). |
 
 ---
 
@@ -40,117 +427,47 @@ Cross-platform mobile application (**Android & iOS**) for capturing, reconstruct
 Walkthrough-Studio/
 ├── README.md
 ├── mobile-app/
-│   ├── capacitor.config.ts
+│   ├── capacitor.config.ts               # Capacitor 9 Android & iOS config
 │   ├── package.json
-│   ├── vite.config.ts
-│   ├── android/                         # Capacitor Android native project
-│   ├── ios/                             # Capacitor iOS native project (SPM)
-│   ├── public/demo/
-│   │   ├── courtyard.splat              # Preloaded 3D Gaussian Splat demo scene
-│   │   ├── branching/*.mp4              # Sample forward-facing walkthrough clips
-│   │   └── 360/*.mp4                    # Sample 2:1 equirectangular 360° clips
+│   ├── vite.config.ts                    # HTTPS dev server & /api proxy
+│   ├── android/ & ios/                   # Native Capacitor projects
+│   ├── public/demo/                      # Preloaded courtyard.splat, branching/*.mp4, 360/*.mp4
 │   └── src/
-│       ├── App.tsx
-│       ├── index.css                    # Tailwind CSS + env(safe-area-inset-*) rules
-│       ├── data/
-│       │   ├── branchingGraph.json      # Nodes, edges, floorplan & GPS tracks
-│       │   └── scenes360.json           # 360° scenes & timestamp-synced hotspots
-│   ├── services/
-│       │   ├── nativeBridge.ts          # Capacitor 9 plugin wrappers + web fallbacks
-│       │   └── reconstructionApi.ts     # FastAPI client + offline simulation fallback
-│       └── components/
-│           ├── BottomNav.tsx
-│           ├── CaptureFabModal.tsx
-│           ├── SplatViewer.tsx
-│           ├── BranchingVideoWalkthrough.tsx
-│           └── Video360Viewer.tsx
+│       ├── App.tsx                       # Tab navigation & 1.1s job polling loop
+│       ├── components/
+│       │   ├── SplatViewer.tsx           # 3D Gaussian Splatting viewport & export tools
+│       │   ├── BranchingVideoWalkthrough.tsx
+│       │   ├── Video360Viewer.tsx
+│       │   ├── GuidedCapture.tsx         # Orientation-stabilized splat & 360° keyframe capture
+│       │   ├── CaptureFabModal.tsx       # Upload / record / server connection settings
+│       │   └── BottomNav.tsx
+│       ├── data/                         # branchingGraph.json & scenes360.json
+│       ├── services/
+│       │   ├── nativeBridge.ts           # Capacitor 9 plugins + offline cache + web fallbacks
+│       │   └── reconstructionApi.ts      # FastAPI client & offline preview fallback
+│       └── types/walkthrough.ts
 └── backend/
+    ├── .env.example                      # Template for Modal, R2, and callback env vars
+    ├── README_MODAL.md                   # Modal secret, deploy, and smoke-test guide
+    ├── modal_worker.py                   # Modal App ('walkthrough-studio-gpu') & GPU pipeline
     ├── requirements.txt
     ├── pyproject.toml
     ├── app/
-    │   ├── main.py                      # FastAPI jobs, scenes, uploads, media ranges & health
-    │   ├── config.py
-    │   ├── models.py
+    │   ├── main.py                       # FastAPI routes, callbacks, byte-range streaming & health
+    │   ├── config.py                     # .env loader, backend switches & Modal config checks
+    │   ├── models.py                     # Pydantic schemas for jobs, callbacks & scenes
     │   └── services/
-    │       ├── database.py              # Persistent SQLAlchemy job and scene records
-    │       ├── job_manager.py           # Persistent reconstruction queue
-    │       ├── pipeline.py              # Deployable GPU pipeline boundary
-    │       ├── storage.py               # Local or S3-compatible media storage
-    │       ├── panorama_stitcher.py     # OpenCV guided-keyframe panorama stitching
-    │       ├── ffmpeg_extractor.py      # 2 FPS extraction and OpenCV blur filtering
+    │       ├── database.py               # SQLAlchemy models & auto-migration
+    │       ├── job_manager.py            # Async job persistence, Modal stale-job check & scenes
+    │       ├── pipeline.py               # Local GPU pipeline boundary
+    │       ├── storage.py                # Local disk or S3/R2 storage + presigned URLs
+    │       ├── panorama_stitcher.py      # OpenCV 360° equirectangular stitcher
+    │       ├── ffmpeg_extractor.py       # 2 FPS extraction & Laplacian variance blur filter
     │       └── workers/
-    │           ├── base.py              # Pluggable worker interface
-    │           ├── nerfstudio.py        # COLMAP sequential + splatfacto/gsplat + SPZ export
-    │           └── mock.py              # Explicit local-only worker
+    │           ├── base.py
+    │           ├── nerfstudio.py         # Local COLMAP + splatfacto + SPZ worker
+    │           └── mock.py               # Local demo .splat generator
     └── tests/
-        └── test_api.py
+        ├── test_api.py
+        └── test_modal.py
 ```
-
----
-
-## Quick Start (Browser Preview)
-
-### 1. Run the Mobile Web App
-```bash
-cd mobile-app
-npm install
-npm run dev
-```
-Open the HTTPS Vite URL (for example `https://localhost:5173`) in your browser or mobile device on the same LAN (`vite --host` and a development certificate are enabled). Accept the browser's development-certificate warning when prompted. All three tabs work immediately using the bundled demo media in `public/demo/`.
-
-### 2. Run the FastAPI Reconstruction Backend (Optional for Local Demo, Required for Live Uploads)
-Video reconstruction requires `ffmpeg`; GPU reconstruction also requires Nerfstudio/COLMAP, CUDA-enabled PyTorch, and the `spz-convert` executable. Keyframe uploads skip ffmpeg extraction. The mock worker is opt-in and only enabled outside production with `APP_ENV=development` and `WALKTHROUGH_MOCK=1`.
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
-```
-For a CPU-only local preview, set `APP_ENV=development` and `WALKTHROUGH_MOCK=1` before starting the server; the API rejects mock jobs in production.
-Vite listens on all network interfaces and proxies `/api/*`, `/media/*`, and `/artifacts/*` to `http://127.0.0.1:8000` automatically during `npm run dev`. The mobile browser uses this same-origin proxy by default. If port 8000 is occupied, start FastAPI on 8001 and set `API_PROXY_TARGET=http://127.0.0.1:8001` before starting Vite. For an HTTPS browser page, leave Backend URL blank to use the Vite proxy or enter an HTTPS tunnel URL; direct HTTP URLs are blocked as mixed content. Native Android builds may use the laptop's LAN URL (for example `http://192.168.1.100:8001`). The settings panel's **Test Connection** reports latency, GPU status, and connection failures. The URL is saved in local storage; `VITE_API_BASE_URL` can also provide a build-time default.
-
-On Windows, if port 8000 is free, run `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"`. For a temporary HTTPS tunnel to a backend on port 8001, run `cloudflared tunnel --url http://127.0.0.1:8001` or `ngrok http 8001`; use the resulting `https://` URL in Backend URL. A public tunnel exposes this unauthenticated development API to the internet, so use it only temporarily and avoid uploading sensitive media.
-
-The API persists jobs and scenes using `DATABASE_URL` (SQLite by default; `postgresql://...` uses psycopg). Media is stored under `backend/storage/` by default; set `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` to use an S3-compatible service such as Cloudflare R2. CORS allows all origins without credentials to support LAN and Capacitor clients. Uploads are limited to 250 MB by default (`MAX_UPLOAD_BYTES`).
-
-Available endpoints include `GET /api/health`, `GET /api/jobs/{job_id}`, `POST /api/panorama/stitch` (16–48 guided keyframes), scene graph CRUD at `/api/scenes`, and byte-range-enabled media at `/api/media/{scene_id}/{filename}`. Scene media can be uploaded with `POST /api/scenes/{scene_id}/media`.
-
-Run backend tests:
-```bash
-cd backend
-.venv/bin/python -m pytest tests/test_api.py -v
-```
-
----
-
-## Build & Run on Physical Devices (Android & iOS)
-
-From the `mobile-app/` directory:
-
-```bash
-cd mobile-app
-npm run build
-npx cap sync
-```
-
-### Generate Native App Icons and Splash Screens
-
-The source launcher artwork is `mobile-app/resources/icon.svg` and `mobile-app/resources/icon.png` (1024×1024), with a matching browser icon at `mobile-app/public/favicon.svg`. After installing dependencies, generate the Android, iOS, and PWA icon/splash assets with:
-
-```bash
-cd mobile-app
-npm run generate:icons
-```
-
-### Android (Android Studio)
-```bash
-npx cap open android
-```
-Then wait for Gradle sync in Android Studio, select your connected Android device or emulator, and press **Run**.
-
-### iOS (Xcode on macOS)
-```bash
-npx cap open ios
-```
-In Xcode, select your Apple Developer Team under **Signing & Capabilities**, choose your connected iPhone/iPad (recommended for Camera, GPS, Haptics, and Gyroscope) or iOS Simulator, and press **Run**.
