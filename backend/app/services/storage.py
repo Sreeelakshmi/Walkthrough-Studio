@@ -22,6 +22,7 @@ class StorageService:
         self.client = None
         if self.bucket:
             import boto3
+            from botocore.config import Config as BotoConfig
 
             self.client = boto3.client(
                 "s3",
@@ -29,6 +30,7 @@ class StorageService:
                 region_name=S3_REGION,
                 aws_access_key_id=S3_ACCESS_KEY_ID or None,
                 aws_secret_access_key=S3_SECRET_ACCESS_KEY or None,
+                config=BotoConfig(signature_version="s3v4"),
             )
 
     @property
@@ -62,6 +64,35 @@ class StorageService:
         destination = self.local_path(key)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
+
+    def presign_get_url(self, key: str, expires_in: int = 3600) -> str:
+        key = self._key(key)
+        if not self.client:
+            raise RuntimeError("Presigned URLs require S3/R2 remote storage to be configured.")
+        return str(
+            self.client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": key},
+                ExpiresIn=expires_in,
+            )
+        )
+
+    def presign_put_url(
+        self,
+        key: str,
+        content_type: str = "application/octet-stream",
+        expires_in: int = 3600,
+    ) -> str:
+        key = self._key(key)
+        if not self.client:
+            raise RuntimeError("Presigned URLs require S3/R2 remote storage to be configured.")
+        return str(
+            self.client.generate_presigned_url(
+                "put_object",
+                Params={"Bucket": self.bucket, "Key": key, "ContentType": content_type},
+                ExpiresIn=expires_in,
+            )
+        )
 
     def size(self, key: str) -> int | None:
         key = self._key(key)

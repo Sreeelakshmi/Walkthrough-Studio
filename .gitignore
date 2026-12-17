@@ -15,6 +15,11 @@ backend/**/__pycache__/
 backend/.pytest_cache/
 backend/data/
 backend/storage/
+.env
+backend/.env
+backend/.env.*
+!.env.example
+!backend/.env.example
 *.pyc
 
 # OS
