@@ -100,9 +100,9 @@ flowchart LR
     class R2 storageNode
     class ModalGPU gpuNode
 
-    style Client fill:rgba(14,165,233,0.10),stroke:#0EA5E9,stroke-width:2px
-    style API fill:rgba(16,185,129,0.10),stroke:#10B981,stroke-width:2px
-    style Cloud fill:rgba(139,92,246,0.10),stroke:#8B5CF6,stroke-width:2px
+    style Client fill:#E0F2FE,stroke:#0284C7,stroke-width:2px,color:#0C4A6E
+    style API fill:#DCFCE7,stroke:#059669,stroke-width:2px,color:#064E3B
+    style Cloud fill:#F3E8FF,stroke:#7C3AED,stroke-width:2px,color:#2E1065
 ```
 
 ---
@@ -113,38 +113,38 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    Upload["POST /api/reconstruct (video .mp4/.mov or 3-60 keyframes)"] --> Validate["Validate extensions, frame count, and MAX_UPLOAD_BYTES (250 MB)"]
+    Upload["POST /api/reconstruct (video .mp4/.mov or 3-60 keyframes)"] --> Validate["Validate extensions, frame count, and 250 MB upload limit"]
     Validate --> Switch{"RECONSTRUCTION_BACKEND?"}
 
-    Switch -->|"mock (dev/test only)"| Mock["MockSplatWorker: write procedural scene.splat (32B/splat)"]
-    Mock --> SaveLocal["Save artifact to storage & upsert SceneRow"]
+    Switch -->|"mock (dev or test)"| Mock["MockSplatWorker: write procedural scene.splat"]
+    Mock --> SaveLocal["Save artifact to storage and upsert SceneRow"]
 
     Switch -->|"local"| LocalGPU["NerfstudioWorker on local CUDA GPU"]
     LocalGPU --> SaveLocal
 
-    Switch -->|"modal"| Presign["Zip keyframes (if any), upload to R2/S3, create presigned GET/PUT URLs"]
-    Presign --> Spawn["modal.Function.from_name('walkthrough-studio-gpu', 'reconstruct_splat').spawn(...)"]
-    Spawn --> FastReply["Immediate 202 Accepted ({ job_id, call_id, status: 'queued' })"]
+    Switch -->|"modal"| Presign["Zip keyframes if needed, upload to R2, presign URLs"]
+    Presign --> Spawn["modal.Function.from_name walkthrough-studio-gpu reconstruct_splat.spawn"]
+    Spawn --> FastReply["Immediate 202 Accepted (job_id, call_id, status queued)"]
 
     subgraph GPU["GPU Pipeline (Modal L4/A10G/T4 or Local GPU)"]
         InputType{"Input type?"}
         InputType -->|"video"| Ffmpeg["FFmpeg: extract 2 FPS capped at 1080p"]
         InputType -->|"keyframes"| Unzip["Unzip keyframe images (Zip-Slip checked)"]
-        Ffmpeg --> Blur["OpenCV Laplacian variance filter (>= 100.0, fallback >= 12.0, cap 60 frames, max 1920px)"]
+        Ffmpeg --> Blur["OpenCV Laplacian blur filter (threshold 100, fallback 12, max 60 frames)"]
         Unzip --> Blur
-        Blur --> Colmap["COLMAP via ns-process-data (--matching-method sequential)"]
-        Colmap --> Train["Nerfstudio splatfacto / gsplat (fast: 7,000 | balanced: 12,000 | high: 20,000 iters)"]
-        Train --> ExportPly["ns-export gaussian-splat -> binary .ply"]
+        Blur --> Colmap["COLMAP via ns-process-data (sequential matcher)"]
+        Colmap --> Train["Nerfstudio splatfacto / gsplat (7k / 12k / 20k iterations)"]
+        Train --> ExportPly["ns-export gaussian-splat to binary .ply"]
         ExportPly --> Compress{"Compress to SPZ v2?"}
-        Compress -->|"spz-convert / spz v2 / NumPy SPZ v2"| SpzOut["scene.spz (gzipped v2 for @mkkellogg/gaussian-splats-3d)"]
-        Compress -->|"Fallback if converter fails"| FallbackOut["scene.ksplat (splat-transform) or scene.ply"]
+        Compress -->|"spz-convert or SPZ v2 writer"| SpzOut["scene.spz (gzipped v2 for gaussian-splats-3d)"]
+        Compress -->|"Fallback if converter fails"| FallbackOut["scene.ksplat or scene.ply"]
     end
 
-    Spawn -.->|"Runs asynchronously in container (timeout 900s, min_containers=0)"| InputType
+    Spawn -.->|"Async GPU run (timeout 900s, min_containers=0)"| InputType
     LocalGPU -.-> InputType
     SpzOut --> UploadR2["Direct upload to Cloudflare R2 / S3"]
     FallbackOut --> UploadR2
-    UploadR2 --> Ready["Callback status='ready' + output_url + frame_count + splat_count"]
+    UploadR2 --> Ready["Callback status ready + output_url + frame_count + splat_count"]
 
     classDef ingressNode fill:#0284C7,stroke:#38BDF8,color:#FFFFFF,stroke-width:2px
     classDef switchNode fill:#D97706,stroke:#FBBF24,color:#FFFFFF,stroke-width:2px
@@ -164,7 +164,7 @@ flowchart TD
     class SpzOut,Ready readyNode
     class FallbackOut fallbackNode
 
-    style GPU fill:rgba(139,92,246,0.10),stroke:#8B5CF6,stroke-width:2px
+    style GPU fill:#F3E8FF,stroke:#7C3AED,stroke-width:2px,color:#2E1065
 ```
 
 ---
@@ -182,28 +182,28 @@ sequenceDiagram
     participant R2 as Cloudflare R2 / S3
     participant Modal as Modal GPU Worker
 
-    rect rgba(14, 165, 233, 0.10)
+    rect rgba(14, 165, 233, 0.12)
         App->>API: POST /api/reconstruct (media + quality + gps)
-        API->>DB: Insert JobRow (status='queued', backend='modal')
-        API->>R2: Upload uploads/{job_id}/keyframes.zip or source.mp4
+        API->>DB: Insert JobRow (status queued, backend modal)
+        API->>R2: Upload keyframes.zip or source.mp4
         API->>Modal: reconstruct_splat.spawn(input_url, output_upload_url, callback_url)
         Modal-->>API: FunctionCall (call_id)
         API->>DB: Store call_id on JobRow
-        API-->>App: 202 Accepted (job_id, call_id, status='queued')
+        API-->>App: 202 Accepted (job_id, call_id, status queued)
     end
 
-    rect rgba(16, 185, 129, 0.10)
+    rect rgba(16, 185, 129, 0.12)
         loop Every 1.1s until ready or failed
-            App->>API: GET /api/jobs/{job_id}
+            App->>API: GET /api/jobs/job_id
             API->>DB: Fetch JobRow
             alt updated_age >= MODAL_STALE_CHECK_SECONDS and non-terminal
                 API->>Modal: FunctionCall.from_id(call_id).get(timeout=0)
-                alt Crashed / FunctionTimeoutError / OutputExpiredError
-                    API->>DB: Mark status='failed' + error_log
-                    API->>R2: Delete uploads/{job_id}/
+                alt Crashed or FunctionTimeoutError or OutputExpiredError
+                    API->>DB: Mark status failed + error_log
+                    API->>R2: Delete temporary uploads
                 else Completed while callback was lost
-                    API->>DB: Recover status='ready' + upsert SceneRow
-                    API->>R2: Delete uploads/{job_id}/
+                    API->>DB: Recover status ready + upsert SceneRow
+                    API->>R2: Delete temporary uploads
                 else Still running (TimeoutError)
                     API-->>App: Return current progress
                 end
@@ -214,19 +214,17 @@ sequenceDiagram
     end
 
     rect rgba(139, 92, 246, 0.12)
-        par Modal GPU Execution (max 900s)
-            Modal->>R2: GET input_url (presigned download)
-            Modal->>API: POST /api/internal/jobs/{job_id}/callback (Bearer $CALLBACK_SECRET)
-            Note over API: Verify constant-time hmac.compare_digest and update DB
-            Modal->>R2: PUT scene.spz directly to R2 / S3
-            Modal->>API: POST callback (status='ready', output_url, frame_count, splat_count)
-            API->>DB: Update JobRow + upsert SceneRow
-            API->>R2: Cleanup temporary uploads/{job_id}/
-        end
+        Modal->>R2: GET input_url (presigned download)
+        Modal->>API: POST /api/internal/jobs/job_id/callback (Bearer token)
+        Note over API: Verify constant-time hmac.compare_digest and update DB
+        Modal->>R2: PUT scene.spz directly to R2 / S3
+        Modal->>API: POST callback (status ready, output_url, frame_count, splat_count)
+        API->>DB: Update JobRow + upsert SceneRow
+        API->>R2: Cleanup temporary uploads
     end
 
-    rect rgba(249, 115, 22, 0.10)
-        App->>API: GET /api/media/{job_id}/scene.spz (or direct R2 S3_PUBLIC_URL)
+    rect rgba(249, 115, 22, 0.12)
+        App->>API: GET /api/media/job_id/scene.spz (or direct R2 S3_PUBLIC_URL)
     end
 ```
 
@@ -237,17 +235,17 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> queued: POST /api/reconstruct
-    queued --> filtering_frames: Worker starts input extraction / blur check
-    filtering_frames --> aligning_cameras: >= 3 sharp frames retained
+    queued --> filtering_frames: Worker starts frame extraction and blur check
+    filtering_frames --> aligning_cameras: At least 3 sharp frames retained
     aligning_cameras --> training_splats: COLMAP produces transforms.json
-    training_splats --> compressing: splatfacto checkpoint saved (config.yml)
-    compressing --> ready: .spz/.ksplat/.ply uploaded & SceneRow persisted
+    training_splats --> compressing: splatfacto checkpoint saved
+    compressing --> ready: Artifact uploaded and SceneRow persisted
 
-    queued --> failed: Dispatch error or server crash before spawn
-    filtering_frames --> failed: < 3 sharp frames or ffmpeg/zip error
+    queued --> failed: Dispatch error or crash before spawn
+    filtering_frames --> failed: Fewer than 3 sharp frames or ffmpeg error
     aligning_cameras --> failed: COLMAP alignment failure
-    training_splats --> failed: CUDA/training error or 900s timeout
-    compressing --> failed: Export/upload error or stale FunctionCall lost
+    training_splats --> failed: CUDA error or 900s timeout
+    compressing --> failed: Export error or stale FunctionCall lost
 
     ready --> [*]
     failed --> [*]
@@ -275,16 +273,16 @@ The in-app `GuidedCapture` module uses live `RelativeOrientationSensor` quaterni
 ```mermaid
 flowchart LR
     subgraph SplatCapture["Guided 3D Splat Perimeter Mode"]
-        Cam1["Live 1080p Camera + Stability Ring"] --> Gate1["One-Euro Angular Velocity & Blur Gate (700ms interval)"]
+        Cam1["Live 1080p Camera + Stability Ring"] --> Gate1["One-Euro Angular Velocity & Blur Gate (700ms)"]
         Gate1 --> Frames1["Collect 30-60 sharp keyframes"]
         Frames1 --> PostReconstruct["POST /api/reconstruct"]
     end
 
-    subgraph PanoCapture["Guided 360° Panorama Mode"]
-        Cam2["3 Elevation Rings x 16 Yaw Slices"] --> Gate2["Pitch (+/-12 deg) + Angular Stability Gate"]
+    subgraph PanoCapture["Guided 360 Panorama Mode"]
+        Cam2["3 Elevation Rings x 16 Yaw Slices"] --> Gate2["Pitch (+/-12 deg) + Stability Gate"]
         Gate2 --> Frames2["Collect 16-48 keyframes + angles JSON"]
         Frames2 --> PostStitch["POST /api/panorama/stitch"]
-        PostStitch --> OpenCV["cv2.Stitcher_create(PANORAMA) -> 2048x1024 equirectangular JPEG"]
+        PostStitch --> OpenCV["OpenCV Stitcher_PANORAMA: 2048x1024 JPEG"]
         OpenCV --> Scene360["Save SceneRow & view in Photo Sphere Viewer 5"]
     end
 
@@ -296,8 +294,8 @@ flowchart LR
     class Cam2,Gate2,Frames2,PostStitch panoFlow
     class OpenCV,Scene360 stitchFlow
 
-    style SplatCapture fill:rgba(14,165,233,0.10),stroke:#0EA5E9,stroke-width:2px
-    style PanoCapture fill:rgba(139,92,246,0.10),stroke:#8B5CF6,stroke-width:2px
+    style SplatCapture fill:#E0F2FE,stroke:#0284C7,stroke-width:2px,color:#0C4A6E
+    style PanoCapture fill:#F3E8FF,stroke:#7C3AED,stroke-width:2px,color:#2E1065
 ```
 
 ---
