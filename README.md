@@ -1,5 +1,14 @@
 # Walkthrough Studio
 
+[![React 19](https://img.shields.io/badge/React-19-087EA4?style=for-the-badge&logo=react&logoColor=white)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Capacitor 9](https://img.shields.io/badge/Capacitor-9-119EFF?style=for-the-badge&logo=capacitor&logoColor=white)](https://capacitorjs.com/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Modal GPU](https://img.shields.io/badge/Modal-Serverless_GPU-6B46C1?style=for-the-badge&logo=nvidia&logoColor=white)](https://modal.com/)
+[![gsplat](https://img.shields.io/badge/Nerfstudio_+_gsplat-Apache_2.0-2EA44F?style=for-the-badge)](https://docs.gsplat.studio/)
+[![Cloudflare R2](https://img.shields.io/badge/Cloudflare_R2-S3_Storage-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/r2/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-EAB308?style=for-the-badge)](LICENSE)
+
 Cross-platform spatial walkthrough application (**Android, iOS, and Web**) for capturing, reconstructing, and exploring interactive spaces across three modes:
 
 1. **3D Gaussian Splatting (`3D Splat`)** — Reconstruct real environments from video or guided keyframes into compressed `.spz` scenes and walk through them in WebGL.
@@ -34,6 +43,9 @@ Built with **React 19 + TypeScript + Vite + Tailwind CSS v4 + Capacitor 9** on t
 ---
 
 ## How It Works — Architecture & Flowcharts
+
+> [!NOTE]
+> **Color Legend across Diagrams:** 🔵 **Sky Blue** = Mobile/Web Client · 🟢 **Emerald** = FastAPI Control Plane · 🟡 **Amber** = Database / Decisions · 🟠 **Orange** = Cloudflare R2 / S3 Storage · 🟣 **Violet** = Modal Serverless GPU & CUDA Pipeline · 🔴 **Crimson** = Failure / Fallback Paths
 
 ### 1. System Architecture Graph
 
@@ -75,6 +87,22 @@ flowchart LR
     ModalGPU -->|"5. Direct upload .spz / .ksplat / .ply"| R2
     Callback --> DB
     Media -->|"Stream bytes from local disk or R2"| R2
+
+    classDef clientNode fill:#0284C7,stroke:#38BDF8,color:#FFFFFF,stroke-width:2px
+    classDef apiNode fill:#059669,stroke:#34D399,color:#FFFFFF,stroke-width:2px
+    classDef dbNode fill:#D97706,stroke:#FBBF24,color:#FFFFFF,stroke-width:2px
+    classDef storageNode fill:#EA580C,stroke:#FB923C,color:#FFFFFF,stroke-width:2px
+    classDef gpuNode fill:#7C3AED,stroke:#A78BFA,color:#FFFFFF,stroke-width:2px
+
+    class UI,Capture,Offline clientNode
+    class Endpoints,Callback,Media,Manager apiNode
+    class DB dbNode
+    class R2 storageNode
+    class ModalGPU gpuNode
+
+    style Client fill:rgba(14,165,233,0.10),stroke:#0EA5E9,stroke-width:2px
+    style API fill:rgba(16,185,129,0.10),stroke:#10B981,stroke-width:2px
+    style Cloud fill:rgba(139,92,246,0.10),stroke:#8B5CF6,stroke-width:2px
 ```
 
 ---
@@ -117,6 +145,26 @@ flowchart TD
     SpzOut --> UploadR2["Direct upload to Cloudflare R2 / S3"]
     FallbackOut --> UploadR2
     UploadR2 --> Ready["Callback status='ready' + output_url + frame_count + splat_count"]
+
+    classDef ingressNode fill:#0284C7,stroke:#38BDF8,color:#FFFFFF,stroke-width:2px
+    classDef switchNode fill:#D97706,stroke:#FBBF24,color:#FFFFFF,stroke-width:2px
+    classDef mockNode fill:#475569,stroke:#94A3B8,color:#FFFFFF,stroke-width:2px
+    classDef apiNode fill:#059669,stroke:#34D399,color:#FFFFFF,stroke-width:2px
+    classDef gpuStep fill:#7C3AED,stroke:#A78BFA,color:#FFFFFF,stroke-width:2px
+    classDef storageNode fill:#EA580C,stroke:#FB923C,color:#FFFFFF,stroke-width:2px
+    classDef readyNode fill:#16A34A,stroke:#4ADE80,color:#FFFFFF,stroke-width:2px
+    classDef fallbackNode fill:#E11D48,stroke:#FB7185,color:#FFFFFF,stroke-width:2px
+
+    class Upload,Validate,FastReply ingressNode
+    class Switch,InputType,Compress switchNode
+    class Mock mockNode
+    class SaveLocal,LocalGPU apiNode
+    class Presign,UploadR2 storageNode
+    class Spawn,Ffmpeg,Unzip,Blur,Colmap,Train,ExportPly gpuStep
+    class SpzOut,Ready readyNode
+    class FallbackOut fallbackNode
+
+    style GPU fill:rgba(139,92,246,0.10),stroke:#8B5CF6,stroke-width:2px
 ```
 
 ---
@@ -134,44 +182,52 @@ sequenceDiagram
     participant R2 as Cloudflare R2 / S3
     participant Modal as Modal GPU Worker
 
-    App->>API: POST /api/reconstruct (media + quality + gps)
-    API->>DB: Insert JobRow (status='queued', backend='modal')
-    API->>R2: Upload uploads/{job_id}/keyframes.zip or source.mp4
-    API->>Modal: reconstruct_splat.spawn(input_url, output_upload_url, callback_url)
-    Modal-->>API: FunctionCall (call_id)
-    API->>DB: Store call_id on JobRow
-    API-->>App: 202 Accepted (job_id, call_id, status='queued')
+    rect rgba(14, 165, 233, 0.10)
+        App->>API: POST /api/reconstruct (media + quality + gps)
+        API->>DB: Insert JobRow (status='queued', backend='modal')
+        API->>R2: Upload uploads/{job_id}/keyframes.zip or source.mp4
+        API->>Modal: reconstruct_splat.spawn(input_url, output_upload_url, callback_url)
+        Modal-->>API: FunctionCall (call_id)
+        API->>DB: Store call_id on JobRow
+        API-->>App: 202 Accepted (job_id, call_id, status='queued')
+    end
 
-    loop Every 1.1s until ready or failed
-        App->>API: GET /api/jobs/{job_id}
-        API->>DB: Fetch JobRow
-        alt updated_age >= MODAL_STALE_CHECK_SECONDS and non-terminal
-            API->>Modal: FunctionCall.from_id(call_id).get(timeout=0)
-            alt Crashed / FunctionTimeoutError / OutputExpiredError
-                API->>DB: Mark status='failed' + error_log
-                API->>R2: Delete uploads/{job_id}/
-            else Completed while callback was lost
-                API->>DB: Recover status='ready' + upsert SceneRow
-                API->>R2: Delete uploads/{job_id}/
-            else Still running (TimeoutError)
-                API-->>App: Return current progress
+    rect rgba(16, 185, 129, 0.10)
+        loop Every 1.1s until ready or failed
+            App->>API: GET /api/jobs/{job_id}
+            API->>DB: Fetch JobRow
+            alt updated_age >= MODAL_STALE_CHECK_SECONDS and non-terminal
+                API->>Modal: FunctionCall.from_id(call_id).get(timeout=0)
+                alt Crashed / FunctionTimeoutError / OutputExpiredError
+                    API->>DB: Mark status='failed' + error_log
+                    API->>R2: Delete uploads/{job_id}/
+                else Completed while callback was lost
+                    API->>DB: Recover status='ready' + upsert SceneRow
+                    API->>R2: Delete uploads/{job_id}/
+                else Still running (TimeoutError)
+                    API-->>App: Return current progress
+                end
+            else Normal polling
+                API-->>App: Return JobRow JSON
             end
-        else Normal polling
-            API-->>App: Return JobRow JSON
         end
     end
 
-    par Modal GPU Execution (max 900s)
-        Modal->>R2: GET input_url (presigned download)
-        Modal->>API: POST /api/internal/jobs/{job_id}/callback (Bearer $CALLBACK_SECRET)
-        Note over API: Verify constant-time hmac.compare_digest and update DB
-        Modal->>R2: PUT scene.spz directly to R2 / S3
-        Modal->>API: POST callback (status='ready', output_url, frame_count, splat_count)
-        API->>DB: Update JobRow + upsert SceneRow
-        API->>R2: Cleanup temporary uploads/{job_id}/
+    rect rgba(139, 92, 246, 0.12)
+        par Modal GPU Execution (max 900s)
+            Modal->>R2: GET input_url (presigned download)
+            Modal->>API: POST /api/internal/jobs/{job_id}/callback (Bearer $CALLBACK_SECRET)
+            Note over API: Verify constant-time hmac.compare_digest and update DB
+            Modal->>R2: PUT scene.spz directly to R2 / S3
+            Modal->>API: POST callback (status='ready', output_url, frame_count, splat_count)
+            API->>DB: Update JobRow + upsert SceneRow
+            API->>R2: Cleanup temporary uploads/{job_id}/
+        end
     end
 
-    App->>API: GET /api/media/{job_id}/scene.spz (or direct R2 S3_PUBLIC_URL)
+    rect rgba(249, 115, 22, 0.10)
+        App->>API: GET /api/media/{job_id}/scene.spz (or direct R2 S3_PUBLIC_URL)
+    end
 ```
 
 ---
@@ -195,6 +251,19 @@ stateDiagram-v2
 
     ready --> [*]
     failed --> [*]
+
+    classDef queuedStyle fill:#475569,stroke:#94A3B8,color:#FFFFFF
+    classDef activeStyle fill:#6366F1,stroke:#A5B4FC,color:#FFFFFF
+    classDef readyStyle fill:#16A34A,stroke:#4ADE80,color:#FFFFFF
+    classDef failedStyle fill:#DC2626,stroke:#FCA5A5,color:#FFFFFF
+
+    class queued queuedStyle
+    class filtering_frames activeStyle
+    class aligning_cameras activeStyle
+    class training_splats activeStyle
+    class compressing activeStyle
+    class ready readyStyle
+    class failed failedStyle
 ```
 
 ---
@@ -218,6 +287,17 @@ flowchart LR
         PostStitch --> OpenCV["cv2.Stitcher_create(PANORAMA) -> 2048x1024 equirectangular JPEG"]
         OpenCV --> Scene360["Save SceneRow & view in Photo Sphere Viewer 5"]
     end
+
+    classDef splatFlow fill:#0284C7,stroke:#38BDF8,color:#FFFFFF,stroke-width:2px
+    classDef panoFlow fill:#7C3AED,stroke:#A78BFA,color:#FFFFFF,stroke-width:2px
+    classDef stitchFlow fill:#059669,stroke:#34D399,color:#FFFFFF,stroke-width:2px
+
+    class Cam1,Gate1,Frames1,PostReconstruct splatFlow
+    class Cam2,Gate2,Frames2,PostStitch panoFlow
+    class OpenCV,Scene360 stitchFlow
+
+    style SplatCapture fill:rgba(14,165,233,0.10),stroke:#0EA5E9,stroke-width:2px
+    style PanoCapture fill:rgba(139,92,246,0.10),stroke:#8B5CF6,stroke-width:2px
 ```
 
 ---
@@ -226,20 +306,21 @@ flowchart LR
 
 | Mode | Frontend Component | Key Libraries & Features |
 | :--- | :--- | :--- |
-| **3D Splat** | [SplatViewer.tsx](mobile-app/src/components/SplatViewer.tsx) | `@mkkellogg/gaussian-splats-3d` (`0.4.7`), Eco/HD quality toggle (`sharedMemoryForWorkers: false` for Capacitor WebView), virtual walk/strafe thumbstick, touch drag/pinch, gyroscope look, Eye Level / Orbit / Overview presets, `.spz`/`.ksplat`/`.ply`/`.splat` download, and standalone self-contained HTML viewer export (`walkthrough-3d.html`). |
-| **Branching** | [BranchingVideoWalkthrough.tsx](mobile-app/src/components/BranchingVideoWalkthrough.tsx) | Multi-node clip graph (`src/data/branchingGraph.json`), hold-to-walk-forward / step-back controls, `@capacitor/haptics` pulses at intersections, directional turn pills, and collapsible 2D SVG floorplan + GPS track minimap synced to `video.currentTime`. |
-| **360° Tour** | [Video360Viewer.tsx](mobile-app/src/components/Video360Viewer.tsx) | `@photo-sphere-viewer/core` (`5.x`) with `EquirectangularVideoAdapter`, `EquirectangularAdapter` (for stitched panoramas), `GyroscopePlugin` (with iOS motion permission prompt), and `MarkersPlugin` for time-windowed info cards and scene-jump arrows (`src/data/scenes360.json`). |
-| **Native Bridge** | [nativeBridge.ts](mobile-app/src/services/nativeBridge.ts) | `@capacitor/camera`, `@capacitor/geolocation`, `@capacitor/filesystem` (offline `Directory.Cache`), and `@capacitor/haptics` with automatic browser fallbacks. |
+| 🟦 **3D Splat** | [SplatViewer.tsx](mobile-app/src/components/SplatViewer.tsx) | `@mkkellogg/gaussian-splats-3d` (`0.4.7`), Eco/HD quality toggle (`sharedMemoryForWorkers: false` for Capacitor WebView), virtual walk/strafe thumbstick, touch drag/pinch, gyroscope look, Eye Level / Orbit / Overview presets, `.spz`/`.ksplat`/`.ply`/`.splat` download, and standalone self-contained HTML viewer export (`walkthrough-3d.html`). |
+| 🟩 **Branching** | [BranchingVideoWalkthrough.tsx](mobile-app/src/components/BranchingVideoWalkthrough.tsx) | Multi-node clip graph (`src/data/branchingGraph.json`), hold-to-walk-forward / step-back controls, `@capacitor/haptics` pulses at intersections, directional turn pills, and collapsible 2D SVG floorplan + GPS track minimap synced to `video.currentTime`. |
+| 🟪 **360° Tour** | [Video360Viewer.tsx](mobile-app/src/components/Video360Viewer.tsx) | `@photo-sphere-viewer/core` (`5.x`) with `EquirectangularVideoAdapter`, `EquirectangularAdapter` (for stitched panoramas), `GyroscopePlugin` (with iOS motion permission prompt), and `MarkersPlugin` for time-windowed info cards and scene-jump arrows (`src/data/scenes360.json`). |
+| 🟧 **Native Bridge** | [nativeBridge.ts](mobile-app/src/services/nativeBridge.ts) | `@capacitor/camera`, `@capacitor/geolocation`, `@capacitor/filesystem` (offline `Directory.Cache`), and `@capacitor/haptics` with automatic browser fallbacks. |
 
 ### Quality Presets
 
 | Quality | `splatfacto` Iterations | Intended Use |
 | :--- | :--- | :--- |
-| `fast` | `7,000` | Quick previews and rapid mobile captures (default) |
-| `balanced` | `12,000` | Higher detail without full high-iteration runtime |
-| `high` | `20,000` | Maximum Gaussian density and visual fidelity |
+| 🟢 `fast` | `7,000` | Quick previews and rapid mobile captures (default) |
+| 🟡 `balanced` | `12,000` | Higher detail without full high-iteration runtime |
+| 🟣 `high` | `20,000` | Maximum Gaussian density and visual fidelity |
 
-> **SPZ v2 Compatibility Note:** `@mkkellogg/gaussian-splats-3d@0.4.7` decodes gzipped **SPZ v1/v2** payloads. [modal_worker.py](backend/modal_worker.py) checks native `spz` output for v1/v2 compatibility and includes a built-in vectorized NumPy SPZ v2 compressor (`convert_ply_to_spz_v2`) plus automatic fallback to `.ksplat` or `.ply` so reconstructed scenes always render in the mobile viewer.
+> [!TIP]
+> **SPZ v2 Compatibility:** `@mkkellogg/gaussian-splats-3d@0.4.7` decodes gzipped **SPZ v1/v2** payloads. [modal_worker.py](backend/modal_worker.py) checks native `spz` output for v1/v2 compatibility and includes a built-in vectorized NumPy SPZ v2 compressor (`convert_ply_to_spz_v2`) plus automatic fallback to `.ksplat` or `.ply` so reconstructed scenes always render in the mobile viewer.
 
 ---
 
@@ -247,11 +328,11 @@ flowchart LR
 
 | Component | Minimum Requirement | When Needed |
 | :--- | :--- | :--- |
-| **Node.js** | `Node.js 20+` and `npm` | Always (to run or build `mobile-app/`) |
-| **Python** | `Python 3.11+` | When running `backend/` |
-| **FFmpeg** | `ffmpeg` binary on `PATH` | Only for local video uploads (`keyframes` skip `ffmpeg`) |
-| **Modal + R2 + Tunnel** | Modal account, Cloudflare R2 / S3 bucket, public HTTPS URL (e.g., `cloudflared`) | Only for `RECONSTRUCTION_BACKEND=modal` |
-| **Local CUDA Stack** | NVIDIA GPU + CUDA Toolkit + MSVC/GCC, CUDA PyTorch, `colmap`, `nerfstudio`, `gsplat`, `spz-convert` | Only for `RECONSTRUCTION_BACKEND=local` |
+| 🟦 **Node.js** | `Node.js 20+` and `npm` | Always (to run or build `mobile-app/`) |
+| 🟩 **Python** | `Python 3.11+` | When running `backend/` |
+| 🟡 **FFmpeg** | `ffmpeg` binary on `PATH` | Only for local video uploads (`keyframes` skip `ffmpeg`) |
+| 🟣 **Modal + R2 + Tunnel** | Modal account, Cloudflare R2 / S3 bucket, public HTTPS URL (e.g., `cloudflared`) | Only for `RECONSTRUCTION_BACKEND=modal` |
+| 🟠 **Local CUDA Stack** | NVIDIA GPU + CUDA Toolkit + MSVC/GCC, CUDA PyTorch, `colmap`, `nerfstudio`, `gsplat`, `spz-convert` | Only for `RECONSTRUCTION_BACKEND=local` |
 
 ---
 
@@ -306,6 +387,9 @@ In `mobile-app/` (`npm run dev`), Vite automatically proxies `/api/*`, `/media/*
 
 Offloads COLMAP + `splatfacto`/`gsplat` + `.spz` compression to an on-demand Modal GPU container (`L4` default, switchable to `A10G` or `T4`) that scales to zero (`min_containers=0`, `scaledown_window=60`, `timeout=900`). See [backend/README_MODAL.md](backend/README_MODAL.md) for the full deployment walkthrough.
 
+> [!IMPORTANT]
+> **Security Boundary:** Keep `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `CALLBACK_SECRET` strictly inside `backend/.env` / server environment variables and `modal.Secret.from_name("walkthrough-secrets")`. Never expose them to `mobile-app/`.
+
 1. **Authenticate Modal & create `walkthrough-secrets`:**
    ```bash
    cd backend
@@ -349,6 +433,9 @@ RECONSTRUCTION_BACKEND=local \
   uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
 ```
 
+> [!WARNING]
+> On Windows, compiling `gsplat` and `spz-convert` locally requires the NVIDIA CUDA Toolkit (`nvcc`) and Visual Studio C++ Build Tools (`cl.exe`), plus a Windows CUDA COLMAP build. For zero-compile GPU setup on Windows, use **Mode C (Modal)** or run **Mode D** inside **WSL2 Ubuntu**.
+
 ---
 
 ### Running Tests
@@ -390,15 +477,15 @@ For physical mobile devices on the same LAN, open **Import Media → Engine & Se
 
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | Reports `reconstruction_backend`, `modal_configured`, `ffmpeg_available`, `storage_backend`, `storage_status`, `cuda_available`, `disk_free_bytes`, and `mock_enabled`. |
-| `POST` | `/api/reconstruct` | Accepts multipart `video` (`.mp4`/`.mov`) or `keyframes` (`3–60` images), `backend`, `fps` (`1` or `2`), `quality`, and optional `lat`/`lng`. Returns `202` immediately with `job_id`, `call_id`, and `status: "queued"`. |
-| `GET` | `/api/jobs/{job_id}` | Polled by the frontend; performs non-blocking stale-job safety checks on Modal `FunctionCall.from_id(call_id)` if callbacks stop arriving. |
-| `GET` | `/api/jobs` | Lists up to 200 most recent reconstruction jobs. |
-| `POST` | `/api/internal/jobs/{job_id}/callback` | Internal authenticated webhook (`Authorization: Bearer $CALLBACK_SECRET`) used by Modal to report stage updates, `output_url`, `frame_count`, `splat_count`, and errors. |
-| `GET` / `POST` / `DELETE` | `/api/scenes` & `/api/scenes/{scene_id}` | Persistent CRUD for `splat`, `branching`, and `panorama` scene graphs. |
-| `POST` | `/api/panorama/stitch` | Accepts `16–48` guided keyframes (+ optional `keyframe_angles`), stitches an equirectangular `2048×1024` JPEG via OpenCV, and creates a `panorama` scene. |
-| `POST` | `/api/scenes/{scene_id}/media` | Uploads scene media (`.mp4`, `.mov`, `.webm`, images, `.spz`, `.ksplat`, `.splat`, `.ply`) to storage. |
-| `GET` | `/api/media/{scene_id}/{filename}` | Byte-range (`Accept-Ranges: bytes`, `206 Partial Content`) streaming backed by local storage or Cloudflare R2 / S3. |
+| 🟦 `GET` | `/api/health` | Reports `reconstruction_backend`, `modal_configured`, `ffmpeg_available`, `storage_backend`, `storage_status`, `cuda_available`, `disk_free_bytes`, and `mock_enabled`. |
+| 🟩 `POST` | `/api/reconstruct` | Accepts multipart `video` (`.mp4`/`.mov`) or `keyframes` (`3–60` images), `backend`, `fps` (`1` or `2`), `quality`, and optional `lat`/`lng`. Returns `202` immediately with `job_id`, `call_id`, and `status: "queued"`. |
+| 🟦 `GET` | `/api/jobs/{job_id}` | Polled by the frontend; performs non-blocking stale-job safety checks on Modal `FunctionCall.from_id(call_id)` if callbacks stop arriving. |
+| 🟦 `GET` | `/api/jobs` | Lists up to 200 most recent reconstruction jobs. |
+| 🟪 `POST` | `/api/internal/jobs/{job_id}/callback` | Internal authenticated webhook (`Authorization: Bearer $CALLBACK_SECRET`) used by Modal to report stage updates, `output_url`, `frame_count`, `splat_count`, and errors. |
+| 🟨 `GET` / `POST` / `DELETE` | `/api/scenes` & `/api/scenes/{scene_id}` | Persistent CRUD for `splat`, `branching`, and `panorama` scene graphs. |
+| 🟩 `POST` | `/api/panorama/stitch` | Accepts `16–48` guided keyframes (+ optional `keyframe_angles`), stitches an equirectangular `2048×1024` JPEG via OpenCV, and creates a `panorama` scene. |
+| 🟧 `POST` | `/api/scenes/{scene_id}/media` | Uploads scene media (`.mp4`, `.mov`, `.webm`, images, `.spz`, `.ksplat`, `.splat`, `.ply`) to storage. |
+| 🟧 `GET` | `/api/media/{scene_id}/{filename}` | Byte-range (`Accept-Ranges: bytes`, `206 Partial Content`) streaming backed by local storage or Cloudflare R2 / S3. |
 
 ---
 
