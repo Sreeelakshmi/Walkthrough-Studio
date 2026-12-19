@@ -8,6 +8,7 @@ from typing import Optional
 from sqlalchemy import update
 
 from ..config import (
+    get_colab_worker_stale_seconds,
     get_modal_job_max_age_seconds,
     get_modal_stale_check_seconds,
 )
@@ -71,6 +72,7 @@ class JobManager:
     def __init__(self) -> None:
         self._workers: dict[ReconstructionBackend, ReconstructionWorker] = {
             ReconstructionBackend.nerfstudio: NerfstudioWorker(),
+            ReconstructionBackend.colab: NerfstudioWorker(),
             ReconstructionBackend.local: NerfstudioWorker(),
             ReconstructionBackend.mock: MockSplatWorker(),
         }
@@ -82,10 +84,10 @@ class JobManager:
             interrupted: list[str] = []
             queued: list[JobRow] = []
             for row in rows:
-                is_modal_job = row.backend == ReconstructionBackend.modal.value or bool(row.call_id)
-                if is_modal_job:
+                is_remote_job = row.backend == ReconstructionBackend.modal.value or bool(row.call_id)
+                if is_remote_job:
                     # Remote Modal jobs continue running across API restarts.
-                    if row.status == JobStatus.queued.value and not row.call_id:
+                    if row.backend == ReconstructionBackend.modal.value and row.status == JobStatus.queued.value and not row.call_id:
                         row.status = JobStatus.failed.value
                         row.stage = JobStatus.failed.value
                         row.message = "Modal dispatch interrupted before remote job started."
@@ -127,6 +129,7 @@ class JobManager:
     def create_job(
         self,
         job_id: str,
+        owner_id: str,
         work_dir: Path,
         input_path: Path,
         input_kind: str,
@@ -138,6 +141,7 @@ class JobManager:
         now = _now()
         row = JobRow(
             job_id=job_id,
+            owner_id=owner_id,
             status=JobStatus.queued.value,
             stage=JobStatus.queued.value,
             progress=0,
@@ -163,27 +167,35 @@ class JobManager:
         self,
         *,
         job_id: str,
+        owner_id: str,
         input_kind: str,
         fps: int,
         gps: Optional[GeoPoint] = None,
         quality: ReconstructionQuality = ReconstructionQuality.fast,
         backend: ReconstructionBackend = ReconstructionBackend.modal,
+        work_dir: Optional[Path] = None,
+        input_path: Optional[Path] = None,
     ) -> ReconstructionJob:
         now = _now()
         row = JobRow(
             job_id=job_id,
+            owner_id=owner_id,
             call_id=None,
             status=JobStatus.queued.value,
             stage=JobStatus.queued.value,
             progress=0,
             backend=backend.value,
             quality=quality.value,
-            message="Upload received. Dispatching to Modal GPU worker...",
+            message=(
+                "Upload received. Waiting for the Colab GPU worker..."
+                if backend == ReconstructionBackend.colab
+                else "Upload received. Dispatching to Modal GPU worker..."
+            ),
             gps=gps.model_dump() if gps else None,
             created_at=now,
             updated_at=now,
-            work_dir="",
-            input_path="",
+            work_dir=str(work_dir) if work_dir else "",
+            input_path=str(input_path) if input_path else "",
             input_kind=input_kind,
             fps=fps,
             estimated_seconds_remaining=90 if quality == ReconstructionQuality.fast else 240,
@@ -193,6 +205,96 @@ class JobManager:
             session.commit()
             session.refresh(row)
         return self._to_model(row)
+
+    def claim_colab_job(self, worker_id: str) -> Optional[dict[str, object]]:
+        """Atomically claim one queued Colab job and return its input metadata."""
+        stale_before = datetime.now(timezone.utc).timestamp() - get_colab_worker_stale_seconds()
+        stale_before_iso = datetime.fromtimestamp(stale_before, timezone.utc).isoformat()
+        now = _now()
+        with SessionLocal() as session:
+            session.execute(
+                update(JobRow)
+                .where(
+                    JobRow.backend == ReconstructionBackend.colab.value,
+                    JobRow.status.in_(
+                        [
+                            JobStatus.filtering_frames.value,
+                            JobStatus.aligning_cameras.value,
+                            JobStatus.training_splats.value,
+                            JobStatus.compressing.value,
+                        ]
+                    ),
+                    JobRow.updated_at < stale_before_iso,
+                )
+                .values(
+                    status=JobStatus.queued.value,
+                    stage=JobStatus.queued.value,
+                    progress=0,
+                    call_id=None,
+                    message="Colab worker disconnected; job returned to the queue.",
+                    updated_at=now,
+                )
+            )
+            session.commit()
+
+        for _ in range(3):
+            with SessionLocal() as session:
+                row = (
+                    session.query(JobRow)
+                    .filter(
+                        JobRow.backend == ReconstructionBackend.colab.value,
+                        JobRow.status == JobStatus.queued.value,
+                    )
+                    .order_by(JobRow.created_at.asc())
+                    .first()
+                )
+                if row is None:
+                    return None
+                claimed = session.execute(
+                    update(JobRow)
+                    .where(
+                        JobRow.job_id == row.job_id,
+                        JobRow.backend == ReconstructionBackend.colab.value,
+                        JobRow.status == JobStatus.queued.value,
+                    )
+                    .values(
+                        status=JobStatus.filtering_frames.value,
+                        stage=JobStatus.filtering_frames.value,
+                        progress=5,
+                        call_id=worker_id,
+                        message="Colab GPU worker claimed the job.",
+                        updated_at=_now(),
+                    )
+                )
+                session.commit()
+                if not claimed.rowcount:
+                    continue
+                session.refresh(row)
+                return {
+                    "job_id": row.job_id,
+                    "input_kind": row.input_kind,
+                    "quality": row.quality,
+                    "fps": row.fps,
+                }
+        return None
+
+    def get_colab_input_path(self, job_id: str) -> Optional[tuple[Path, str]]:
+        with SessionLocal() as session:
+            row = session.get(JobRow, job_id)
+            if (
+                row is None
+                or row.backend != ReconstructionBackend.colab.value
+                or row.status in TERMINAL_STATUSES
+                or not row.call_id
+            ):
+                return None
+            path = Path(row.input_path)
+            work_dir = Path(row.work_dir)
+            try:
+                path.resolve().relative_to(work_dir.resolve())
+            except ValueError:
+                return None
+            return path, row.input_kind
 
     def attach_modal_call(
         self,
@@ -219,9 +321,15 @@ class JobManager:
             row = session.get(JobRow, job_id)
             return self._to_model(row) if row else None
 
-    def list_jobs(self) -> list[ReconstructionJob]:
+    def list_jobs(self, owner_id: str) -> list[ReconstructionJob]:
         with SessionLocal() as session:
-            rows = session.query(JobRow).order_by(JobRow.created_at.desc()).limit(200).all()
+            rows = (
+                session.query(JobRow)
+                .filter(JobRow.owner_id == owner_id)
+                .order_by(JobRow.created_at.desc())
+                .limit(200)
+                .all()
+            )
             return [self._to_model(row) for row in rows]
 
     @staticmethod
@@ -287,10 +395,13 @@ class JobManager:
             payload["splat_count"] = splat_count
 
         scene = session.get(SceneRow, job_id)  # type: ignore[attr-defined]
+        job = session.get(JobRow, job_id)  # type: ignore[attr-defined]
+        owner_id = job.owner_id if job else "legacy"
         if scene is None:
             session.add(  # type: ignore[attr-defined]
                 SceneRow(
                     scene_id=job_id,
+                    owner_id=owner_id,
                     title=str(payload["title"]),
                     mode=SceneMode.splat.value,
                     payload=payload,
@@ -306,6 +417,8 @@ class JobManager:
         self,
         job_id: str,
         payload: JobCallbackPayload,
+        *,
+        source_url: Optional[str] = None,
     ) -> Optional[ReconstructionJob]:
         with SessionLocal() as session:
             row = session.get(JobRow, job_id)
@@ -370,7 +483,7 @@ class JobManager:
                     session,
                     job_id=job_id,
                     splat_url=row.splat_url,
-                    source_url=None,
+                    source_url=source_url,
                     gps=row.gps,
                     quality=row.quality,
                     frame_count=row.frames_extracted,

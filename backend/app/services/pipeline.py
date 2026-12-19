@@ -23,4 +23,10 @@ async def run_gpu_pipeline(
         quality=quality,
     )
     await progress_cb(JobStatus.compressing, 97, "Finalizing scene artifact...")
-    return output_path
+    if output_path.is_file():
+        return output_path
+    # Nerfstudio can emit a directly viewable PLY when the optional SPZ converter is absent.
+    ply_path = output_path.with_suffix(".ply")
+    if ply_path.is_file():
+        return ply_path
+    raise RuntimeError("The reconstruction worker did not create a splat artifact.")

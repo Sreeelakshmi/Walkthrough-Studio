@@ -27,7 +27,7 @@ class NerfstudioWorker(ReconstructionWorker):
         if not torch.cuda.is_available():
             raise RuntimeError("No CUDA GPU is available. Enable the local mock worker for CPU-only development.")
 
-        binaries = (NS_PROCESS_DATA_BIN, NERFSTUDIO_BIN, NS_EXPORT_BIN, SPZ_CONVERT_BIN)
+        binaries = (NS_PROCESS_DATA_BIN, NERFSTUDIO_BIN, NS_EXPORT_BIN)
         missing = [binary for binary in binaries if shutil.which(binary) is None]
         if missing:
             raise RuntimeError(f"Required reconstruction tools not found on PATH: {', '.join(missing)}")
@@ -118,17 +118,25 @@ class NerfstudioWorker(ReconstructionWorker):
         if exported_ply is None:
             raise RuntimeError("Nerfstudio did not export a Gaussian splat PLY file.")
 
-        await self._run_cmd(
-            [SPZ_CONVERT_BIN, str(exported_ply), str(output_path)],
-            progress_cb=progress_cb,
-            stage=JobStatus.compressing,
-            progress_start=94,
-            progress_end=96,
-            expected_seconds=10,
-            progress_message="Compressing the scene to SPZ",
-        )
-        if not output_path.is_file() or output_path.stat().st_size == 0:
-            raise RuntimeError("SPZ conversion did not create an output artifact.")
+        if shutil.which(SPZ_CONVERT_BIN):
+            await self._run_cmd(
+                [SPZ_CONVERT_BIN, str(exported_ply), str(output_path)],
+                progress_cb=progress_cb,
+                stage=JobStatus.compressing,
+                progress_start=94,
+                progress_end=96,
+                expected_seconds=10,
+                progress_message="Compressing the scene to SPZ",
+            )
+            artifact_path = output_path
+        else:
+            # PLY is larger than SPZ but is supported directly by the mobile viewer.
+            # This keeps Nerfstudio usable in fresh Colab runtimes without extra binaries.
+            artifact_path = output_path.with_suffix(".ply")
+            shutil.copy2(exported_ply, artifact_path)
+
+        if not artifact_path.is_file() or artifact_path.stat().st_size == 0:
+            raise RuntimeError("Nerfstudio did not create a readable splat artifact.")
 
     @staticmethod
     async def _run_cmd(

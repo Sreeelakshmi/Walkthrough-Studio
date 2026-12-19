@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { getNeonAuthHeaders } from './neonAuth';
 import type { GeoCoordinates, ReconstructionBackend, ReconstructionJob, ReconstructionQuality } from '../types/walkthrough';
 
 const STORAGE_KEY = 'walkthrough_api_base_url';
@@ -140,6 +141,7 @@ export async function stitchPanoramaKeyframes(
     const response = await fetch(`${apiBase}/api/panorama/stitch`, {
       method: 'POST',
       body: formData,
+      headers: await getNeonAuthHeaders(),
       signal: controller.signal,
     });
     const responseText = await response.text();
@@ -195,9 +197,12 @@ export async function submitReconstructionJob(
     const timer = window.setTimeout(() => controller.abort(), 600000);
     let res: Response;
     try {
+      const headers = await getNeonAuthHeaders();
+      if (!headers.Authorization) throw new Error('Sign in before starting a reconstruction.');
       res = await fetch(`${apiBase}/api/reconstruct`, {
         method: 'POST',
         body: formData,
+        headers,
         signal: controller.signal,
       });
     } finally {
@@ -205,12 +210,15 @@ export async function submitReconstructionJob(
     }
 
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      throw new Error(`HTTP ${res.status}${res.status === 401 ? ' — sign in again to continue' : ''}`);
     }
     const job = (await res.json()) as ReconstructionJob;
     return { job, simulated: false };
   } catch (err) {
     const reason = err instanceof Error ? err.message : 'Backend unreachable';
+    if (reason.startsWith('HTTP 401') || reason.startsWith('HTTP 403') || reason.startsWith('Sign in')) {
+      throw err;
+    }
     // Graceful local demo fallback when FastAPI backend is unreachable
     const job: ReconstructionJob = {
       job_id: `local-${Date.now().toString(36)}`,
@@ -235,7 +243,9 @@ export async function pollReconstructionJob(
   const apiBase = getApiBaseUrl();
 
   if (!simulated) {
-    const res = await fetch(`${apiBase}/api/jobs/${encodeURIComponent(jobId)}`);
+    const res = await fetch(`${apiBase}/api/jobs/${encodeURIComponent(jobId)}`, {
+      headers: await getNeonAuthHeaders(),
+    });
     if (!res.ok) {
       throw new Error(`Failed to fetch job ${jobId} (HTTP ${res.status})`);
     }

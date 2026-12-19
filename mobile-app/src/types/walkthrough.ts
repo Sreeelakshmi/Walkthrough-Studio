@@ -105,7 +105,7 @@ export interface SplatSceneItem {
   cachedLocally?: boolean;
 }
 
-export type ReconstructionBackend = 'nerfstudio' | 'mock';
+export type ReconstructionBackend = 'nerfstudio' | 'colab' | 'mock';
 export type ReconstructionQuality = 'fast' | 'balanced' | 'high';
 
 export interface ReconstructionJob {

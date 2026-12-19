@@ -2,6 +2,7 @@
 mobile-app/node_modules/
 mobile-app/dist/
 mobile-app/.vite/
+mobile-app/*.tsbuildinfo
 mobile-app/ios/App/Pods/
 mobile-app/ios/DerivedData/
 mobile-app/android/.gradle/
@@ -24,3 +25,6 @@ backend/.env.*
 
 # OS
 .DS_Store
+.neon
+node_modules/
+.env.local

@@ -13,10 +13,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from .config import (
     APP_ENV,
@@ -34,6 +35,10 @@ from .config import (
     get_callback_secret,
     get_reconstruction_backend,
     get_s3_public_url,
+    get_neon_function_url,
+    NEON_AI_GATEWAY_BASE_URL,
+    NEON_AUTH_BASE_URL,
+    NEON_REALTIME_URL,
     is_modal_configured,
 )
 from .models import (
@@ -47,7 +52,8 @@ from .models import (
     SceneMode,
     SceneRecord,
 )
-from .services.database import SceneRow, SessionLocal
+from .services.database import JobRow, SceneRow, SessionLocal
+from .services.auth import require_neon_user
 from .services.job_manager import job_manager
 from .services.panorama_stitcher import stitch_panorama
 from .services.storage import storage_service
@@ -179,9 +185,37 @@ async def health_check() -> dict[str, object]:
     except ValueError:
         reconstruction_backend = "invalid"
 
+    database_status = "ok"
+    try:
+        with SessionLocal() as session:
+            session.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.warning("Neon PostgreSQL health check failed: %s", exc)
+        database_status = "error"
+
+    function_status = "not_configured"
+    function_url = get_neon_function_url()
+    if function_url:
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=5) as client:
+                response = await client.get(f"{function_url}/health")
+            function_status = "ok" if response.status_code == 200 else f"http_{response.status_code}"
+        except Exception:
+            function_status = "unreachable"
+
     return {
         "status": "ok",
         "service": "walkthrough-reconstruction-api",
+        "neon_services": {
+            "postgres": database_status,
+            "auth": "configured" if NEON_AUTH_BASE_URL else "not_configured",
+            "object_storage": "s3" if storage_service.is_remote else "local_fallback",
+            "functions": function_status,
+            "ai_gateway": "configured" if NEON_AI_GATEWAY_BASE_URL else "not_configured",
+            "realtime": "configured" if NEON_REALTIME_URL else "not_configured",
+        },
         "reconstruction_backend": reconstruction_backend,
         "modal_configured": is_modal_configured(),
         "ffmpeg_available": shutil.which(FFMPEG_BIN) is not None,
@@ -209,7 +243,7 @@ def _resolve_target_backend(
     requested_backend: ReconstructionBackend,
     configured_backend: str,
 ) -> tuple[bool, ReconstructionBackend]:
-    """Return (use_modal, effective_backend) enforcing mock/local/modal env rules."""
+    """Return (use_modal, effective_backend) for the configured reconstruction runtime."""
     mock_allowed = (WALKTHROUGH_MOCK or configured_backend == "mock") and APP_ENV in {
         "development",
         "test",
@@ -234,10 +268,18 @@ def _resolve_target_backend(
     if configured_backend == "modal":
         return True, ReconstructionBackend.modal
 
+    if configured_backend == "colab":
+        return False, ReconstructionBackend.colab
+
     if requested_backend == ReconstructionBackend.modal:
         raise HTTPException(
             status_code=400,
-            detail="Server RECONSTRUCTION_BACKEND is set to 'local'; set RECONSTRUCTION_BACKEND=modal to dispatch to Modal.",
+            detail=f"Server RECONSTRUCTION_BACKEND is set to '{configured_backend}'; set it to 'modal' to dispatch to Modal.",
+        )
+    if requested_backend == ReconstructionBackend.colab:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Server RECONSTRUCTION_BACKEND is set to '{configured_backend}'; set it to 'colab' to train in a Colab GPU runtime.",
         )
     return False, ReconstructionBackend.nerfstudio
 
@@ -251,6 +293,7 @@ async def create_reconstruction_job(
     quality: ReconstructionQuality = Form(ReconstructionQuality.fast),
     lat: Optional[float] = Form(None),
     lng: Optional[float] = Form(None),
+    current_user: str = Depends(require_neon_user),
 ) -> ReconstructionJob:
     if video is not None and keyframes:
         raise HTTPException(status_code=400, detail="Upload either a video or keyframes, not both.")
@@ -308,6 +351,7 @@ async def create_reconstruction_job(
         if not use_modal:
             return job_manager.create_job(
                 job_id=job_id,
+                owner_id=current_user,
                 work_dir=work_dir,
                 input_path=input_path,
                 input_kind=input_kind,
@@ -320,6 +364,7 @@ async def create_reconstruction_job(
         # Modal dispatch path: create queued job, upload input to R2/S3, and spawn GPU worker
         job_manager.create_remote_job(
             job_id=job_id,
+            owner_id=current_user,
             input_kind=input_kind,
             fps=fps,
             gps=gps,
@@ -446,29 +491,59 @@ async def modal_job_callback(
 
 
 @app.get("/api/jobs/{job_id}", response_model=ReconstructionJob)
-async def get_reconstruction_job(job_id: str) -> ReconstructionJob:
+async def get_reconstruction_job(
+    job_id: str,
+    current_user: str = Depends(require_neon_user),
+) -> ReconstructionJob:
+    with SessionLocal() as session:
+        row = session.get(JobRow, job_id)
+        if row is None or row.owner_id != current_user:
+            raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
     job = await job_manager.get_job_with_stale_check(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
+    if storage_service.is_remote and job.splat_url and job.splat_url.startswith("/api/media/"):
+        filename = Path(job.splat_url).name
+        signed_url = await asyncio.to_thread(
+            storage_service.presign_get_url,
+            f"scenes/{job_id}/{filename}",
+            3600,
+        )
+        job.splat_url = signed_url
+        job.output_url = signed_url
     return job
 
 
 @app.get("/api/jobs", response_model=list[ReconstructionJob])
-async def list_reconstruction_jobs() -> list[ReconstructionJob]:
-    return job_manager.list_jobs()
+async def list_reconstruction_jobs(
+    current_user: str = Depends(require_neon_user),
+) -> list[ReconstructionJob]:
+    return job_manager.list_jobs(current_user)
 
 
 @app.get("/api/scenes", response_model=list[SceneRecord])
-async def list_scenes(limit: int = 100) -> list[SceneRecord]:
+async def list_scenes(
+    limit: int = 100,
+    current_user: str = Depends(require_neon_user),
+) -> list[SceneRecord]:
     if not 1 <= limit <= 500:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 500.")
     with SessionLocal() as session:
-        rows = session.query(SceneRow).order_by(SceneRow.updated_at.desc()).limit(limit).all()
+        rows = (
+            session.query(SceneRow)
+            .filter(SceneRow.owner_id == current_user)
+            .order_by(SceneRow.updated_at.desc())
+            .limit(limit)
+            .all()
+        )
         return [_scene_record(row) for row in rows]
 
 
 @app.post("/api/scenes", response_model=SceneRecord, status_code=201)
-async def create_scene(scene: SceneCreate) -> SceneRecord:
+async def create_scene(
+    scene: SceneCreate,
+    current_user: str = Depends(require_neon_user),
+) -> SceneRecord:
     scene_id = scene.id or uuid.uuid4().hex
     _validate_scene_id(scene_id)
     now = datetime.now(timezone.utc).isoformat()
@@ -478,6 +553,7 @@ async def create_scene(scene: SceneCreate) -> SceneRecord:
         if row is None:
             row = SceneRow(
                 scene_id=scene_id,
+                owner_id=current_user,
                 title=scene.title,
                 mode=scene.mode.value,
                 payload=payload,
@@ -486,6 +562,8 @@ async def create_scene(scene: SceneCreate) -> SceneRecord:
             )
             session.add(row)
         else:
+            if row.owner_id != current_user:
+                raise HTTPException(status_code=404, detail=f"Scene '{scene_id}' not found.")
             row.title = scene.title
             row.mode = scene.mode.value
             row.payload = payload
@@ -496,11 +574,14 @@ async def create_scene(scene: SceneCreate) -> SceneRecord:
 
 
 @app.delete("/api/scenes/{scene_id}", status_code=204)
-async def delete_scene(scene_id: str) -> None:
+async def delete_scene(
+    scene_id: str,
+    current_user: str = Depends(require_neon_user),
+) -> None:
     _validate_scene_id(scene_id)
     with SessionLocal() as session:
         row = session.get(SceneRow, scene_id)
-        if row is None:
+        if row is None or row.owner_id != current_user:
             raise HTTPException(status_code=404, detail=f"Scene '{scene_id}' not found.")
         session.delete(row)
         session.commit()
@@ -511,6 +592,7 @@ async def delete_scene(scene_id: str) -> None:
 async def create_stitched_panorama(
     keyframes: list[UploadFile] = File(...),
     keyframe_angles: Optional[str] = Form(None),
+    current_user: str = Depends(require_neon_user),
 ) -> dict[str, object]:
     if not 16 <= len(keyframes) <= 48:
         raise HTTPException(
@@ -560,7 +642,11 @@ async def create_stitched_panorama(
                 status_code=502,
                 detail=f"Panorama storage could not be reached: {exc}",
             ) from exc
-        panorama_url = f"/api/media/{scene_id}/panorama.jpg"
+        panorama_url = (
+            await asyncio.to_thread(storage_service.presign_get_url, storage_key, 3600)
+            if storage_service.is_remote
+            else f"/api/media/{scene_id}/panorama.jpg"
+        )
         now = datetime.now(timezone.utc).isoformat()
         payload: dict[str, object] = {
             "panorama_url": panorama_url,
@@ -574,6 +660,7 @@ async def create_stitched_panorama(
                 session.add(
                     SceneRow(
                         scene_id=scene_id,
+                        owner_id=current_user,
                         title="Guided 360° Panorama",
                         mode=SceneMode.panorama.value,
                         payload=payload,
@@ -596,7 +683,11 @@ async def create_stitched_panorama(
 
 
 @app.post("/api/scenes/{scene_id}/media", status_code=201)
-async def upload_scene_media(scene_id: str, media: UploadFile = File(...)) -> dict[str, str]:
+async def upload_scene_media(
+    scene_id: str,
+    media: UploadFile = File(...),
+    current_user: str = Depends(require_neon_user),
+) -> dict[str, str]:
     _validate_scene_id(scene_id)
     suffix = _validated_suffix(
         media,
@@ -610,7 +701,12 @@ async def upload_scene_media(scene_id: str, media: UploadFile = File(...)) -> di
         await _write_upload(media, staged_file, MAX_UPLOAD_BYTES)
         key = f"scenes/{scene_id}/{staged_file.name}"
         await asyncio.to_thread(storage_service.put_file, staged_file, key, mimetypes.guess_type(staged_file.name)[0])
-        return {"url": f"/api/media/{scene_id}/{staged_file.name}"}
+        media_url = (
+            await asyncio.to_thread(storage_service.presign_get_url, key, 3600)
+            if storage_service.is_remote
+            else f"/api/media/{scene_id}/{staged_file.name}"
+        )
+        return {"url": media_url}
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
 

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 class ReconstructionBackend(str, Enum):
     nerfstudio = "nerfstudio"
     modal = "modal"
+    colab = "colab"
     local = "local"
     mock = "mock"
 

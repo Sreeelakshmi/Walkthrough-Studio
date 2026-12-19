@@ -29,6 +29,7 @@ class JobRow(Base):
     __tablename__ = "reconstruction_jobs"
 
     job_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), default="legacy", index=True)
     call_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(32), index=True)
     stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -55,6 +56,7 @@ class SceneRow(Base):
     __tablename__ = "scenes"
 
     scene_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), default="legacy", index=True)
     title: Mapped[str] = mapped_column(String(256))
     mode: Mapped[str] = mapped_column(String(32), index=True)
     payload: Mapped[dict] = mapped_column(JSON)
@@ -72,6 +74,7 @@ def initialize_database() -> None:
             "stage": "VARCHAR(32)",
             "splat_count": "INTEGER",
             "input_key": "TEXT",
+            "owner_id": "VARCHAR(128) NOT NULL DEFAULT 'legacy'",
         }
         with engine.begin() as conn:
             for col_name, col_type in migrations.items():
@@ -79,3 +82,8 @@ def initialize_database() -> None:
                     conn.execute(
                         text(f"ALTER TABLE reconstruction_jobs ADD COLUMN {col_name} {col_type}")
                     )
+    if "scenes" in inspector.get_table_names():
+        existing = {col["name"] for col in inspector.get_columns("scenes")}
+        if "owner_id" not in existing:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE scenes ADD COLUMN owner_id VARCHAR(128) NOT NULL DEFAULT 'legacy'"))

@@ -30,7 +30,10 @@ class StorageService:
                 region_name=S3_REGION,
                 aws_access_key_id=S3_ACCESS_KEY_ID or None,
                 aws_secret_access_key=S3_SECRET_ACCESS_KEY or None,
-                config=BotoConfig(signature_version="s3v4"),
+                config=BotoConfig(
+                    signature_version="s3v4",
+                    s3={"addressing_style": "path"},
+                ),
             )
 
     @property
